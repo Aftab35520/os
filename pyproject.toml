@@ -1,0 +1,9 @@
+[project]
+name = "aion-os"
+version = "0.2.0"
+description = "AION AI-Native Linux Operating System Core"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

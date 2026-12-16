@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <core>
+    <gap>8</gap>
+  </core>
+  <theme>
+    <name>Adwaita-dark</name>
+    <cornerRadius>12</cornerRadius>
+  </theme>
+  <keyboard>
+    <default />
+    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="W-Up"><action name="Maximize" /></keybind>
+    <keybind key="W-Left"><action name="SnapToEdge" direction="left" /></keybind>
+    <keybind key="W-Right"><action name="SnapToEdge" direction="right" /></keybind>
+  </keyboard>
+</labwc_config>

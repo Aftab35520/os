@@ -1,0 +1,33 @@
+[Unit]
+Description=AION Unprivileged AI Intelligence Engine
+After=network-online.target aion-brokerd.service aion-hardwared.service
+Requires=aion-brokerd.service
+
+[Service]
+Type=simple
+User=aion-ai
+Group=aion-ipc
+WorkingDirectory=/opt/aion
+ExecStart=/opt/aion/.venv/bin/python -m core.ai.server
+Restart=on-failure
+RestartSec=3
+
+# OS-level privilege and path confinement
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/opt/aion/data/ai_memory /opt/aion/run
+InaccessiblePaths=/boot /boot/efi /sys /proc/kcore /proc/sys /proc/modules /etc/grub.d /etc/shadow /etc/sudoers /etc/sudoers.d /dev/nvme0n1 /opt/aion/config
+
+[Install]
+WantedBy=multi-user.target

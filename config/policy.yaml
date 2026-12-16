@@ -1,0 +1,106 @@
+version: 1
+broker:
+  socket_path: /opt/aion/run/broker.sock
+  audit_jsonl: /opt/aion/logs/audit.jsonl
+  db_path: /opt/aion/data/aion.db
+  approval_ttl_seconds: 300
+
+security:
+  # Always blocked regardless of user config (defense-in-depth alongside AppArmor & systemd)
+  protected_paths:
+    - /boot
+    - /boot/efi
+    - /sys
+    - /proc
+    - /etc
+    - /usr
+    - /bin
+    - /sbin
+    - /lib
+    - /lib64
+    - /dev
+    - /var/lib/dpkg
+    - /var/lib/apt
+    - /root
+    - /opt/aion/core
+    - /opt/aion/config
+    - /opt/aion/logs
+
+  sensitive_path_segments:
+    - .ssh
+    - .gnupg
+    - .aws
+    - .kube
+    - .pki
+    - .env
+    - id_rsa
+    - id_ed25519
+    - .pem
+    - .key
+    - shadow
+    - sudoers
+
+  allowed_roots:
+    - ~/Documents
+    - ~/Downloads
+    - ~/Desktop
+    - ~/Pictures
+    - ~/Music
+    - ~/Videos
+    - ~/Projects
+    - /tmp/aion-workspace
+
+  trash_dir: ~/.local/share/Trash/aion
+
+  # Only these explicit capabilities exist; arbitrary shell commands do not exist in the broker
+  allowed_capabilities:
+    - fs.list
+    - fs.search
+    - fs.read_preview
+    - fs.mkdir
+    - fs.rename
+    - fs.copy
+    - fs.move
+    - fs.delete
+    - fs.duplicates
+    - fs.large_files
+    - fs.storage_stats
+    - fs.organize_plan
+    - fs.organize_execute
+    - fs.rollback
+    - app.list
+    - app.search
+    - app.launch
+    - app.close
+    - app.install
+    - app.uninstall
+    - app.details
+    - resource.snapshot
+    - resource.processes
+    - resource.history
+    - proc.terminate
+    - settings.get
+    - settings.set
+    - screen.state
+    - screen.interact
+    - hardware.status
+    - hardware.override
+
+  approval_required:
+    - fs.delete
+    - fs.move
+    - fs.organize_execute
+    - app.install
+    - app.uninstall
+    - proc.terminate
+    - settings.set
+    - screen.interact
+
+hardware:
+  poll_interval_seconds: 5
+  max_ram_fraction: 0.70
+  max_vram_fraction: 0.85
+  min_free_ram_mb: 1024
+  gpu_failure_threshold: 2
+  gpu_recovery_checks: 3
+  allow_manual_override: true

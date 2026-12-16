@@ -1,0 +1,17 @@
+.venv/
+tools/
+desktop/ui/node_modules/
+desktop/ui/dist/
+data/
+logs/
+run/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.db
+*.db-*
+*.jsonl
+*.log
+*.pem
+*.key
+.env

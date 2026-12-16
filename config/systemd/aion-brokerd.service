@@ -1,0 +1,22 @@
+[Unit]
+Description=AION Permission Broker Daemon
+After=local-fs.target dbus.service
+
+[Service]
+Type=simple
+User=aion-broker
+Group=aion-ipc
+WorkingDirectory=/opt/aion
+ExecStart=/opt/aion/.venv/bin/python -m core.broker.server
+Restart=on-failure
+RestartSec=2
+
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+InaccessiblePaths=/boot /boot/efi /etc/grub.d /etc/shadow
+ReadWritePaths=/opt/aion/data /opt/aion/logs /opt/aion/run
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,282 @@
+import React, { useEffect, useState } from "react";
+import {
+  Activity,
+  Bell,
+  Cpu,
+  FolderOpen,
+  Lock,
+  Moon,
+  Search,
+  Settings,
+  Sparkles,
+  Sun,
+  Wifi,
+  Volume2,
+  Layers,
+} from "lucide-react";
+import { api } from "./api/client";
+import { CommandCenter } from "./apps/CommandCenter";
+import { FileManager } from "./apps/FileManager";
+import { ResourceMonitor } from "./apps/ResourceMonitor";
+import { SettingsApp } from "./apps/SettingsApp";
+import { WindowFrame } from "./components/WindowFrame";
+import type { AppId } from "./types/aion";
+
+interface WindowState {
+  id: AppId;
+  title: string;
+  open: boolean;
+  minimized: boolean;
+  z: number;
+  desktop: 1 | 2;
+  pos: { x: number; y: number; w: number; h: number };
+}
+
+const INITIAL_WINDOWS: WindowState[] = [
+  { id: "ai", title: "AION Command Center", open: true, minimized: false, z: 20, desktop: 1, pos: { x: 140, y: 40, w: 660, h: 490 } },
+  { id: "files", title: "AION Files", open: false, minimized: false, z: 10, desktop: 1, pos: { x: 200, y: 65, w: 720, h: 470 } },
+  { id: "monitor", title: "Resource Monitor", open: false, minimized: false, z: 11, desktop: 1, pos: { x: 250, y: 80, w: 680, h: 470 } },
+  { id: "settings", title: "AION Settings", open: false, minimized: false, z: 12, desktop: 1, pos: { x: 180, y: 55, w: 760, h: 510 } },
+];
+
+export const App: React.FC = () => {
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [windows, setWindows] = useState<WindowState[]>(INITIAL_WINDOWS);
+  const [topZ, setTopZ] = useState(25);
+  const [startOpen, setStartOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [activeDesktop, setActiveDesktop] = useState<1 | 2>(1);
+  const [appQuery, setAppQuery] = useState("");
+  const [apps, setApps] = useState<Array<{ id: string; name: string; comment: string }>>([]);
+  const [hwBadge, setHwBadge] = useState("AI: Initializing");
+  const [clock, setClock] = useState(() => new Date());
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const t = setInterval(() => setClock(new Date()), 10000);
+    api.health().then((h) => setHwBadge(`${h.active_model} • ${h.execution_mode.toUpperCase()}`)).catch(() => {});
+    api.apps().then((r) => setApps(r.apps)).catch(() => {});
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey && e.key.toLowerCase() === "k") || (e.altKey && e.code === "Space")) {
+        e.preventDefault();
+        openApp("ai");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  const openApp = (id: AppId) => {
+    setStartOpen(false);
+    setQuickOpen(false);
+    setCtxMenu(null);
+    const nextZ = topZ + 1;
+    setTopZ(nextZ);
+    setWindows((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, open: true, minimized: false, z: nextZ, desktop: activeDesktop } : w))
+    );
+  };
+
+  const focusWindow = (id: AppId) => {
+    const nextZ = topZ + 1;
+    setTopZ(nextZ);
+    setWindows((prev) => prev.map((w) => (w.id === id ? { ...w, z: nextZ } : w)));
+  };
+
+  const iconFor = (id: AppId) => {
+    if (id === "ai") return <Sparkles size={15} color="#60a5fa" />;
+    if (id === "files") return <FolderOpen size={15} color="#fbbf24" />;
+    if (id === "monitor") return <Activity size={15} color="#34d399" />;
+    return <Settings size={15} color="#a78bfa" />;
+  };
+
+  const filteredApps = apps.filter((a) => !appQuery || a.name.toLowerCase().includes(appQuery.toLowerCase()));
+
+  if (locked) {
+    return (
+      <div className="aion-desktop" style={{ display: "grid", placeItems: "center" }}>
+        <div className="glass card" style={{ width: 340, textAlign: "center", padding: 28 }}>
+          <div style={{ fontSize: 44, fontWeight: 700, marginBottom: 4 }}>
+            {clock.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </div>
+          <div className="muted" style={{ marginBottom: 20 }}>AION OS • Locked Session (ubuntu)</div>
+          <button className="btn primary" style={{ width: "100%", justifyContent: "center" }} onClick={() => setLocked(false)}>
+            Unlock Workspace
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="aion-desktop"
+      onClick={() => { setCtxMenu(null); }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setCtxMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {/* Desktop Icons */}
+      <div className="desktop-icons">
+        <button className="desktop-icon" onDoubleClick={() => openApp("ai")} onClick={() => openApp("ai")}>
+          <Sparkles size={28} color="#60a5fa" /><span>AION AI</span>
+        </button>
+        <button className="desktop-icon" onDoubleClick={() => openApp("files")} onClick={() => openApp("files")}>
+          <FolderOpen size={28} color="#fbbf24" /><span>Files</span>
+        </button>
+        <button className="desktop-icon" onDoubleClick={() => openApp("monitor")} onClick={() => openApp("monitor")}>
+          <Activity size={28} color="#34d399" /><span>Monitor</span>
+        </button>
+        <button className="desktop-icon" onDoubleClick={() => openApp("settings")} onClick={() => openApp("settings")}>
+          <Settings size={28} color="#a78bfa" /><span>Settings</span>
+        </button>
+      </div>
+
+      {/* Desktop Context Menu */}
+      {ctxMenu && (
+        <div className="glass card" style={{ position: "fixed", left: ctxMenu.x, top: ctxMenu.y, zIndex: 980, width: 200, display: "flex", flexDirection: "column", gap: 4 }}>
+          <button className="btn" onClick={() => openApp("ai")}><Sparkles size={14} /> Open AI Command</button>
+          <button className="btn" onClick={() => openApp("files")}><FolderOpen size={14} /> Open Files</button>
+          <button className="btn" onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}><Sun size={14} /> Toggle Theme</button>
+          <button className="btn" onClick={() => setLocked(true)}><Lock size={14} /> Lock Screen</button>
+        </div>
+      )}
+
+      {/* Windows */}
+      {windows
+        .filter((w) => w.open && w.desktop === activeDesktop)
+        .map((w) => (
+          <WindowFrame
+            key={w.id}
+            title={w.title}
+            icon={iconFor(w.id)}
+            zIndex={w.z}
+            initialPos={w.pos}
+            minimized={w.minimized}
+            onFocus={() => focusWindow(w.id)}
+            onMinimize={() => setWindows((prev) => prev.map((x) => (x.id === w.id ? { ...x, minimized: true } : x)))}
+            onClose={() => setWindows((prev) => prev.map((x) => (x.id === w.id ? { ...x, open: false } : x)))}
+          >
+            {w.id === "ai" && <CommandCenter />}
+            {w.id === "files" && <FileManager />}
+            {w.id === "monitor" && <ResourceMonitor />}
+            {w.id === "settings" && <SettingsApp theme={theme} onToggleTheme={setTheme} />}
+          </WindowFrame>
+        ))}
+
+      {/* Start Menu */}
+      {startOpen && (
+        <div className="popover-panel glass start-menu" onClick={(e) => e.stopPropagation()}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
+            <Search size={16} />
+            <input className="input" value={appQuery} onChange={(e) => setAppQuery(e.target.value)} placeholder="Search AION apps and actions..." autoFocus />
+          </div>
+          <div className="muted" style={{ fontWeight: 600, marginBottom: 8 }}>Applications ({filteredApps.length})</div>
+          <div className="grid-2" style={{ maxHeight: 280, overflow: "auto" }}>
+            {filteredApps.slice(0, 16).map((a) => (
+              <button
+                key={a.id}
+                className="btn"
+                style={{ justifyContent: "flex-start" }}
+                onClick={() => {
+                  if (a.id === "aion-files") openApp("files");
+                  else if (a.id === "aion-monitor") openApp("monitor");
+                  else if (a.id === "aion-settings") openApp("settings");
+                  else if (a.id === "aion-ai") openApp("ai");
+                  else api.brokerExecute("app.launch", { app_id: a.id });
+                  setStartOpen(false);
+                }}
+              >
+                <Sparkles size={14} />
+                <div style={{ textAlign: "left" }}>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>{a.name}</div>
+                  <div className="muted" style={{ fontSize: 11 }}>{a.comment || a.id}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14, paddingTop: 10, borderTop: "1px solid var(--border-glass)" }}>
+            <span className="muted">User: ubuntu (Broker Protected)</span>
+            <button className="btn" onClick={() => { setStartOpen(false); setLocked(true); }}><Lock size={14} /> Lock</button>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Settings & Hardware Pill */}
+      {quickOpen && (
+        <div className="popover-panel glass quick-panel" onClick={(e) => e.stopPropagation()}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Quick Settings</div>
+          <div className="grid-2" style={{ marginBottom: 12 }}>
+            <button className="btn" onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}>
+              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />} {theme === "dark" ? "Light Mode" : "Dark Mode"}
+            </button>
+            <button className="btn" onClick={() => { setQuickOpen(false); openApp("settings"); }}>
+              <Cpu size={14} /> AI Hardware
+            </button>
+          </div>
+          <div className="card" style={{ fontSize: 12 }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>Active AI Engine</div>
+            <div className="mono muted">{hwBadge}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Taskbar */}
+      <div className="taskbar glass" onClick={(e) => e.stopPropagation()}>
+        <div className="taskbar-group">
+          <button className="tb-btn tb-orb" onClick={() => { setStartOpen((v) => !v); setQuickOpen(false); }}>
+            AION
+          </button>
+          <button className="tb-btn" onClick={() => openApp("ai")} title="AI Command Center (Ctrl+K)">
+            <Sparkles size={15} /> Ask AI
+          </button>
+          <button
+            className="tb-btn"
+            onClick={() => setActiveDesktop((d) => (d === 1 ? 2 : 1))}
+            title="Switch Virtual Desktop"
+          >
+            <Layers size={14} /> D{activeDesktop}
+          </button>
+        </div>
+
+        <div className="taskbar-group">
+          {windows.filter((w) => w.open).map((w) => (
+            <button
+              key={w.id}
+              className={`tb-btn ${!w.minimized ? "active" : ""}`}
+              onClick={() => {
+                if (w.minimized) openApp(w.id);
+                else focusWindow(w.id);
+              }}
+            >
+              {iconFor(w.id)}
+              <span>{w.title.replace("AION ", "")}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="taskbar-group">
+          <button className="tb-btn" onClick={() => openApp("settings")} title="AI Hardware Status">
+            <Cpu size={14} /> <span className="mono" style={{ fontSize: 11 }}>{hwBadge}</span>
+          </button>
+          <button className="tb-btn" onClick={() => { setQuickOpen((v) => !v); setStartOpen(false); }}>
+            <Wifi size={14} /><Volume2 size={14} /><Bell size={14} />
+          </button>
+          <div style={{ fontSize: 12, textAlign: "right", padding: "0 6px" }}>
+            <div style={{ fontWeight: 600 }}>{clock.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
+            <div className="muted" style={{ fontSize: 10 }}>{clock.toLocaleDateString()}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

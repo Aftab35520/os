@@ -1,0 +1,30 @@
+#include <tunables/global>
+
+profile aion-ai /opt/aion/.venv/bin/python* flags=(attach_disconnected) {
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+
+  # Explicitly deny boot, kernel, firmware, devices, and credentials
+  deny /boot/** rwxklm,
+  deny /sys/** rwxklm,
+  deny /proc/kcore rwxklm,
+  deny /proc/sys/** rwxklm,
+  deny /proc/modules rwxklm,
+  deny /etc/shadow rwxklm,
+  deny /etc/sudoers* rwxklm,
+  deny /etc/grub.d/** rwxklm,
+  deny /dev/nvme* rwxklm,
+  deny /dev/sd* rwxklm,
+  deny @{HOME}/.ssh/** rwxklm,
+  deny @{HOME}/.aws/** rwxklm,
+  deny @{HOME}/.gnupg/** rwxklm,
+
+  # Allow reading AION AI code & local Ollama HTTP socket
+  /opt/aion/core/ai/** r,
+  /opt/aion/core/hardware/** r,
+  /opt/aion/data/ai_memory.db* rwk,
+  /opt/aion/run/broker.sock rw,
+  network inet stream,
+  network inet6 stream,
+  network unix stream,
+}
