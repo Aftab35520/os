@@ -1,13 +1,13 @@
-"""FastAPI service exposing AION Desktop OS APIs and serving the React/TS Desktop Shell."""
+"""FastAPI service exposing AION Desktop OS APIs (including SSE streaming & Voice) and SPA."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -15,13 +15,8 @@ from core.ai.engine import AIONEngine
 from core.broker.models import CapabilityRequest, SecurityPolicyError
 from core.hardware.models import HardwareOverride
 
-app = FastAPI(title="AION OS Core", version="0.2.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app = FastAPI(title="AION OS Core", version="0.3.0")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 engine = AIONEngine()
 
@@ -39,13 +34,21 @@ class SimulateFailureBody(BaseModel):
     reason: str = "Simulated CUDA/ROCm device error"
 
 
+class SettingUpdateBody(BaseModel):
+    key: str
+    value: Any
+    approval_token: str | None = None
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     ollama_ok = await engine.provider.is_available()
+    models = await engine.provider.list_models() if ollama_ok else []
     return {
         "status": "ok",
         "os": "AION",
         "ollama_connected": ollama_ok,
+        "pulled_models": models,
         "active_model": engine.monitor.active_plan.selected_model,
         "execution_mode": engine.monitor.active_plan.execution_mode,
         "backend": engine.monitor.active_plan.backend,
@@ -57,9 +60,48 @@ async def ai_command(body: CommandBody) -> dict[str, Any]:
     return await engine.process_command(body.input, approval_token=body.approval_token)
 
 
+@app.post("/api/ai/stream")
+async def ai_stream(body: CommandBody) -> StreamingResponse:
+    return StreamingResponse(
+        engine.stream_command(body.input, approval_token=body.approval_token),
+        media_type="text/event-stream",
+    )
+
+
 @app.get("/api/ai/history")
 def ai_history(limit: int = 30) -> dict[str, Any]:
     return {"messages": engine.memory.recent(limit=limit)}
+
+
+@app.post("/api/voice/command")
+async def voice_command(
+    transcript: str | None = Form(default=None),
+    audio: UploadFile | None = File(default=None),
+    speak: bool = Form(default=True),
+) -> dict[str, Any]:
+    prefs = engine.settings.get_settings()["preferences"]
+    if prefs.get("mic_privacy_muted", False):
+        raise HTTPException(status_code=403, detail="Microphone privacy mute is active.")
+    detected_lang = "en"
+    text = (transcript or "").strip()
+    if audio is not None:
+        raw_bytes = await audio.read()
+        stt = engine.voice.transcribe_wav_bytes(raw_bytes, mic_muted=False)
+        text = stt["text"]
+        detected_lang = stt["language"]
+    elif text:
+        detected_lang = engine.voice.detect_language_variant(text)
+    if not text:
+        raise HTTPException(status_code=400, detail="No speech transcript or audio detected.")
+
+    res = await engine.process_command(text)
+    tts = engine.voice.synthesize_wav(res.get("reply", "")) if speak else None
+    return {"transcript": text, "language": detected_lang, "response": res, "tts": tts}
+
+
+@app.post("/api/voice/interrupt")
+def voice_interrupt() -> dict[str, Any]:
+    return engine.voice.interrupt()
 
 
 @app.post("/api/broker/execute")
@@ -150,6 +192,18 @@ def list_apps(query: str | None = None) -> dict[str, Any]:
 @app.get("/api/settings")
 def get_settings() -> dict[str, Any]:
     return engine.broker.execute(CapabilityRequest(capability="settings.get")).data
+
+
+@app.post("/api/settings")
+def update_setting(body: SettingUpdateBody) -> dict[str, Any]:
+    return engine.broker.execute(
+        CapabilityRequest(
+            capability="settings.set",
+            params={"key": body.key, "value": body.value},
+            caller_id="aion-ui",
+            approval_token=body.approval_token,
+        )
+    ).model_dump()
 
 
 @app.get("/api/screen")

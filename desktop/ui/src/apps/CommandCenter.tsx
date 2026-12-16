@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Check, Eye, Mic, RotateCcw, Send, ShieldAlert, Sparkles, X } from "lucide-react";
+import { Check, Eye, Mic, RotateCcw, Send, ShieldAlert, Sparkles, Square, X } from "lucide-react";
 import { api } from "../api/client";
-import type { ApprovalTicket } from "../types/aion";
+import type { ApprovalTicket, CapabilityResult } from "../types/aion";
 
 interface ChatItem {
   id: string;
@@ -29,7 +29,7 @@ export const CommandCenter: React.FC = () => {
     {
       id: "welcome",
       role: "assistant",
-      text: "AION Intelligence is active. Ask in English or Hinglish — all actions are validated by the Permission Broker.",
+      text: "AION Intelligence is active (streaming + Whisper/Piper voice ready). Ask in English or Hinglish — all system actions are validated by the Permission Broker.",
     },
   ]);
 
@@ -42,23 +42,56 @@ export const CommandCenter: React.FC = () => {
     if (!q || busy) return;
     setInput("");
     setBusy(true);
-    setItems((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: q }]);
+    const botId = `a-${Date.now()}`;
+    setItems((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: q }, { id: botId, role: "assistant", text: "..." }]);
     try {
-      const res = await api.sendCommand(q);
-      setItems((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          text: res.reply,
-          ticket: res.result?.approval_ticket ?? null,
-          origCommand: q,
-          rollbackId: res.result?.rollback_id ?? null,
-          status: res.status,
-        },
-      ]);
+      const resp = await fetch("/api/ai/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: q }),
+      });
+      if (!resp.body) throw new Error("Stream unavailable");
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let acc = "";
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n\n");
+        buf = lines.pop() || "";
+        for (const chunk of lines) {
+          if (!chunk.startsWith("data: ")) continue;
+          const ev = JSON.parse(chunk.slice(6)) as {
+            type: string;
+            delta?: string;
+            payload?: { reply: string; status: string; result?: CapabilityResult };
+          };
+          if (ev.type === "token" && ev.delta) {
+            acc += ev.delta;
+            setItems((prev) => prev.map((it) => (it.id === botId ? { ...it, text: acc } : it)));
+          } else if (ev.type === "meta" && ev.payload) {
+            const p = ev.payload;
+            setItems((prev) =>
+              prev.map((it) =>
+                it.id === botId
+                  ? {
+                      ...it,
+                      text: p.reply,
+                      ticket: p.result?.approval_ticket ?? null,
+                      origCommand: q,
+                      rollbackId: p.result?.rollback_id ?? null,
+                      status: p.status,
+                    }
+                  : it
+              )
+            );
+          }
+        }
+      }
     } catch (err) {
-      setItems((prev) => [...prev, { id: `e-${Date.now()}`, role: "assistant", text: String(err), status: "error" }]);
+      setItems((prev) => prev.map((it) => (it.id === botId ? { ...it, text: String(err), status: "error" } : it)));
     } finally {
       setBusy(false);
     }
@@ -88,16 +121,13 @@ export const CommandCenter: React.FC = () => {
 
   const handleRollback = async (rbId: string) => {
     const res = await api.rollback(rbId);
-    setItems((prev) => [
-      ...prev,
-      { id: `rb-${Date.now()}`, role: "assistant", text: `Rollback completed (${JSON.stringify(res.data)}).` },
-    ]);
+    setItems((prev) => [...prev, { id: `rb-${Date.now()}`, role: "assistant", text: `Rollback completed (${JSON.stringify(res.data)}).` }]);
   };
 
   const startVoice = () => {
     const SR = (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; start: () => void } }).webkitSpeechRecognition;
     if (!SR) {
-      setItems((prev) => [...prev, { id: `v-${Date.now()}`, role: "assistant", text: "Browser SpeechRecognition unavailable here; use text input or AION local Whisper daemon." }]);
+      setItems((prev) => [...prev, { id: `v-${Date.now()}`, role: "assistant", text: "Browser SpeechRecognition unavailable here; AION Whisper/Piper API (/api/voice/command) is active for WAV/voice input." }]);
       return;
     }
     const rec = new SR();
@@ -109,10 +139,14 @@ export const CommandCenter: React.FC = () => {
     rec.start();
   };
 
+  const stopVoice = async () => {
+    await fetch("/api/voice/interrupt", { method: "POST" }).catch(() => {});
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-        <span className="badge"><Sparkles size={12} /> Broker-Protected AI Engine</span>
+        <span className="badge"><Sparkles size={12} /> Broker-Protected Streaming AI</span>
         <span className="badge ok"><Eye size={12} /> {screenLabel}</span>
       </div>
 
@@ -135,7 +169,7 @@ export const CommandCenter: React.FC = () => {
               background: m.role === "user" ? "var(--accent-soft)" : "var(--surface-card)",
             }}
           >
-            <div style={{ fontSize: 13, lineHeight: 1.5 }}>{m.text}</div>
+            <div style={{ fontSize: 13, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{m.text}</div>
             {m.status === "denied" && (
               <div style={{ marginTop: 6 }}><span className="badge err"><ShieldAlert size={12} /> Denied by Policy</span></div>
             )}
@@ -162,17 +196,15 @@ export const CommandCenter: React.FC = () => {
         ))}
       </div>
 
-      <form
-        onSubmit={(e) => { e.preventDefault(); submit(input); }}
-        style={{ display: "flex", gap: 8 }}
-      >
+      <form onSubmit={(e) => { e.preventDefault(); submit(input); }} style={{ display: "flex", gap: 8 }}>
         <input
           className="input"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask AION to organize files, check RAM/GPU, find documents..."
+          placeholder="Ask AION in English or Hinglish..."
         />
-        <button type="button" className="btn" onClick={startVoice} title="Voice Command"><Mic size={16} /></button>
+        <button type="button" className="btn" onClick={startVoice} title="Voice Input"><Mic size={16} /></button>
+        <button type="button" className="btn" onClick={stopVoice} title="Interrupt Speech"><Square size={14} /></button>
         <button type="submit" className="btn primary" disabled={busy}><Send size={16} /></button>
       </form>
     </div>

@@ -1,4 +1,4 @@
-"""System Settings Manager probing supported Linux interfaces + user preferences."""
+"""System Settings Manager probing & driving supported Linux interfaces + preferences."""
 
 from __future__ import annotations
 
@@ -10,19 +10,23 @@ from typing import Any
 
 from core.broker.broker import PermissionBroker
 
-DEFAULT_SETTINGS = {
+DEFAULT_SETTINGS: dict[str, Any] = {
     "theme": "dark",
-    "accent": "#60a5fa",
+    "accent": "#3b82f6",
     "language": "en",
     "voice_enabled": True,
     "mic_privacy_muted": False,
     "notifications_enabled": True,
     "wallpaper": "aion-nebula",
+    "power_profile": "balanced",
+    "high_contrast": False,
+    "volume": 70,
+    "brightness": 80,
 }
 
 
 class SettingsManager:
-    """Manages desktop preferences and probes real Linux network/audio/display capabilities."""
+    """Manages desktop preferences and probes/applies real Linux network/audio/display interfaces."""
 
     def __init__(self, broker: PermissionBroker, config_path: str | Path = "/opt/aion/data/settings.json") -> None:
         self.broker = broker
@@ -51,6 +55,7 @@ class SettingsManager:
         has_nm = shutil.which("nmcli") is not None
         has_bt = shutil.which("bluetoothctl") is not None
         has_wp = shutil.which("wpctl") is not None or shutil.which("pactl") is not None
+        has_randr = shutil.which("wlr-randr") is not None
         backlight_dirs = list(Path("/sys/class/backlight").glob("*")) if Path("/sys/class/backlight").exists() else []
         wifi_status = "unavailable (no NetworkManager/hardware)"
         if has_nm:
@@ -60,6 +65,7 @@ class SettingsManager:
             "wifi": {"supported": has_nm, "status": wifi_status},
             "bluetooth": {"supported": has_bt},
             "audio": {"supported": has_wp},
+            "display": {"supported": has_randr},
             "brightness": {"supported": bool(backlight_dirs), "devices": [d.name for d in backlight_dirs]},
             "timezone": Path("/etc/timezone").read_text(encoding="utf-8").strip() if Path("/etc/timezone").exists() else "UTC",
         }
@@ -73,6 +79,25 @@ class SettingsManager:
         val = params.get("value")
         return f"Update setting '{key}' to '{val}'", {"key": key, "value": val}
 
+    @staticmethod
+    def _apply_os_setting(key: str, val: Any) -> str | None:
+        if key == "volume":
+            pct = max(0, min(100, int(val)))
+            if shutil.which("wpctl"):
+                subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct/100:.2f}"], check=False, timeout=2)
+                return "applied via wpctl"
+            if shutil.which("pactl"):
+                subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"], check=False, timeout=2)
+                return "applied via pactl"
+            return "saved preference (no PipeWire/PulseAudio hardware sink on host)"
+        if key == "brightness":
+            pct = max(10, min(100, int(val)))
+            if shutil.which("brightnessctl"):
+                subprocess.run(["brightnessctl", "set", f"{pct}%"], check=False, timeout=2)
+                return "applied via brightnessctl"
+            return "saved preference (no physical backlight device on host)"
+        return None
+
     def set_setting(self, params: dict[str, Any]) -> dict[str, Any]:
         key = str(params.get("key", "")).strip()
         if key not in DEFAULT_SETTINGS:
@@ -80,4 +105,5 @@ class SettingsManager:
         data = self._load()
         data[key] = params.get("value")
         self._save(data)
-        return {"preferences": data, "updated": key}
+        hw_note = self._apply_os_setting(key, data[key])
+        return {"preferences": data, "updated": key, "hardware_note": hw_note}

@@ -1,0 +1,11 @@
+componentName: aion
+strings:
+  productName: AION OS
+  shortProductName: AION
+  version: 0.3.0
+  shortVersion: 0.3.0
+  productUrl: https://github.com/Aftab35520/os
+style:
+  sidebarBackground: "#0d1321"
+  sidebarText: "#f1f5f9"
+  sidebarTextSelect: "#3b82f6"

@@ -1,9 +1,10 @@
-"""Central AION Intelligence Engine integrating Broker, Managers, HardwareMonitor, and ScreenObserver."""
+"""Central AION Intelligence Engine integrating Broker, Managers, HardwareMonitor, Voice, and ScreenObserver."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 from core.ai.memory import AIMemoryStore
 from core.ai.providers import LLMProvider, OllamaProvider
@@ -14,6 +15,7 @@ from core.broker.models import CapabilityRequest, CapabilityResult
 from core.hardware.models import HardwareOverride
 from core.hardware.monitor import HardwareMonitor
 from core.screen.observer import ScreenObserver
+from core.voice.service import VoiceService
 from managers.apps.manager import AppManager
 from managers.files.manager import FileSystemManager
 from managers.resources.manager import ResourceManager
@@ -21,7 +23,7 @@ from managers.settings.manager import SettingsManager
 
 
 class AIONEngine:
-    """Coordinates natural-language understanding, planning, security checks, and execution."""
+    """Coordinates natural-language understanding, streaming, planning, security checks, and execution."""
 
     def __init__(
         self,
@@ -33,11 +35,13 @@ class AIONEngine:
         self.monitor = monitor or HardwareMonitor()
         self.files = FileSystemManager(self.broker)
         self.resources = ResourceManager(self.broker)
-        self.apps = AppManager(self.broker, db_path=self.broker.policy.raw.get("broker", {}).get("db_path", "/opt/aion/data/aion.db"))
+        db_path = self.broker.policy.raw.get("broker", {}).get("db_path", "/opt/aion/data/aion.db")
+        self.apps = AppManager(self.broker, db_path=db_path)
         self.settings = SettingsManager(self.broker)
         self.screen = ScreenObserver(self.broker)
-        self.tasks = TaskAutomationEngine(self.broker, db_path=self.broker.policy.raw.get("broker", {}).get("db_path", "/opt/aion/data/aion.db"))
+        self.tasks = TaskAutomationEngine(self.broker, db_path=db_path)
         self.memory = AIMemoryStore()
+        self.voice = VoiceService()
         self.provider: LLMProvider = provider or OllamaProvider(monitor=self.monitor)
 
         self.broker.register("hardware.status", lambda _p: self.monitor.snapshot().model_dump())
@@ -47,6 +51,23 @@ class AIONEngine:
         ov = HardwareOverride.model_validate(params)
         plan = self.monitor.set_override(ov)
         return {"override": ov.model_dump(), "active_plan": plan.model_dump()}
+
+    async def _pick_available_plan(self):
+        plan = self.monitor.active_plan
+        models = await self.provider.list_models()
+        if models and plan.selected_model not in models:
+            # Prefer a pulled model matching current memory-safe plan
+            plan = plan.model_copy(update={"selected_model": models[0]})
+        return plan, models
+
+    def _build_llm_messages(self, user_input: str) -> list[dict[str, str]]:
+        screen_ctx = self.screen.get_state()
+        sys_prompt = (
+            "You are AION, a secure AI-native Linux OS intelligence layer. "
+            f"Active desktop app: {screen_ctx.get('active_app')} ({screen_ctx.get('active_window')}). "
+            "Be concise. Never claim root or arbitrary shell access."
+        )
+        return [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_input}]
 
     async def process_command(self, user_input: str, approval_token: str | None = None) -> dict[str, Any]:
         self.memory.add_message("user", user_input)
@@ -61,12 +82,7 @@ class AIONEngine:
                 f"{plan.reason}"
             )
             self.memory.add_message("assistant", reply, intent="hardware_status")
-            return {
-                "intent": "hardware_status",
-                "reply": reply,
-                "data": telemetry.model_dump(),
-                "status": "ok",
-            }
+            return {"intent": "hardware_status", "reply": reply, "data": telemetry.model_dump(), "status": "ok"}
 
         if intent.kind == "capability" and intent.capability:
             res: CapabilityResult = self.broker.execute(
@@ -79,63 +95,66 @@ class AIONEngine:
             )
             reply = self._format_capability_reply(res, intent.summary)
             self.memory.add_message("assistant", reply, intent=intent.capability)
-            return {
-                "intent": intent.capability,
-                "reply": reply,
-                "status": res.status,
-                "result": res.model_dump(),
-            }
+            return {"intent": intent.capability, "reply": reply, "status": res.status, "result": res.model_dump()}
 
         if intent.kind == "multi_step" and intent.steps:
             task = self.tasks.create_plan(intent.summary, intent.steps)
             executed = self.tasks.run_task(task["task_id"])
             reply = self._format_multistep_reply(executed)
             self.memory.add_message("assistant", reply, intent="multi_step")
-            return {
-                "intent": "multi_step",
-                "reply": reply,
-                "status": executed["status"],
-                "task": executed,
-            }
+            return {"intent": "multi_step", "reply": reply, "status": executed["status"], "task": executed}
 
-        # General conversational reasoning via configured LLM provider (Ollama/Llama)
-        plan = self.monitor.active_plan
-        screen_ctx = self.screen.get_state()
         ollama_up = await self.provider.is_available()
-        if ollama_up:
-            models = await self.provider.list_models()
-            if models and plan.selected_model not in models:
-                # Use available pulled model while respecting memory safety
-                plan = plan.model_copy(update={"selected_model": models[0]})
-            if models:
-                try:
-                    sys_prompt = (
-                        "You are AION, a secure AI-native Linux OS intelligence layer. "
-                        f"Active desktop app: {screen_ctx.get('active_app')} ({screen_ctx.get('active_window')}). "
-                        "Never claim root or arbitrary shell access."
-                    )
-                    llm_res = await self.provider.generate(
-                        [
-                            {"role": "system", "content": sys_prompt},
-                            {"role": "user", "content": user_input},
-                        ],
-                        plan,
-                    )
-                    reply = llm_res["text"] or "Done."
-                    self.memory.add_message("assistant", reply, intent="llm_chat")
-                    return {"intent": "llm_chat", "reply": reply, "status": "ok", "llm": llm_res}
-                except Exception as exc:
-                    reply = f"Local LLM fallback active ({exc}). Try specific commands like checking RAM, organizing Downloads, searching files, or inspecting GPU hardware."
-                    self.memory.add_message("assistant", reply, intent="llm_fallback")
-                    return {"intent": "llm_fallback", "reply": reply, "status": "ok"}
+        plan, models = await self._pick_available_plan() if ollama_up else (self.monitor.active_plan, [])
+        if ollama_up and models:
+            try:
+                llm_res = await self.provider.generate(self._build_llm_messages(user_input), plan)
+                reply = llm_res["text"] or "Done."
+                self.memory.add_message("assistant", reply, intent="llm_chat")
+                return {"intent": "llm_chat", "reply": reply, "status": "ok", "llm": llm_res}
+            except Exception as exc:
+                reply = f"Local LLM fallback active ({exc})."
+                self.memory.add_message("assistant", reply, intent="llm_fallback")
+                return {"intent": "llm_fallback", "reply": reply, "status": "ok"}
 
         reply = (
-            f"AION deterministic engine active (selected model: {plan.selected_model} via {plan.backend}; "
-            "Ollama daemon is not currently running or has no pulled weights). "
-            "I can still immediately handle file management, duplicate scans, resource diagnostics, app launching, settings, and hardware optimization."
+            f"AION deterministic engine active (selected model: {plan.selected_model} via {plan.backend}). "
+            "Try asking about RAM, GPU status, organizing Downloads, duplicate files, apps, or settings."
         )
         self.memory.add_message("assistant", reply, intent="deterministic_fallback")
         return {"intent": "deterministic_fallback", "reply": reply, "status": "ok"}
+
+    async def stream_command(self, user_input: str, approval_token: str | None = None) -> AsyncIterator[str]:
+        """Yield SSE frames for real-time streaming responses in the Command Center."""
+        intent = route_user_input(user_input)
+        if intent.kind != "llm_chat":
+            res = await self.process_command(user_input, approval_token=approval_token)
+            yield f"data: {json.dumps({'type': 'meta', 'payload': res})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            return
+
+        self.memory.add_message("user", user_input)
+        ollama_up = await self.provider.is_available()
+        plan, models = await self._pick_available_plan() if ollama_up else (self.monitor.active_plan, [])
+        if ollama_up and models:
+            full: list[str] = []
+            try:
+                async for delta in self.provider.stream_generate(self._build_llm_messages(user_input), plan):
+                    full.append(delta)
+                    yield f"data: {json.dumps({'type': 'token', 'delta': delta})}\n\n"
+                reply = "".join(full).strip() or "Done."
+                self.memory.add_message("assistant", reply, intent="llm_chat")
+                yield f"data: {json.dumps({'type': 'done', 'model': plan.selected_model, 'backend': plan.backend})}\n\n"
+                return
+            except Exception as exc:
+                msg = f"Local LLM fallback ({exc})."
+                yield f"data: {json.dumps({'type': 'token', 'delta': msg})}\n\n"
+                yield f"data: {json.dumps({'type': 'done'})}\n\n"
+                return
+
+        res = await self.process_command(user_input, approval_token=approval_token)
+        yield f"data: {json.dumps({'type': 'meta', 'payload': res})}\n\n"
+        yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
     @staticmethod
     def _format_capability_reply(res: CapabilityResult, summary: str) -> str:
@@ -160,8 +179,7 @@ class AIONEngine:
             apps = d.get("apps", [])
             if not apps:
                 return f"No installed application matched '{d.get('query', '')}'."
-            names = ", ".join(a["name"] for a in apps[:5])
-            return f"Matching applications: {names}."
+            return "Matching applications: " + ", ".join(a["name"] for a in apps[:5]) + "."
         if res.capability == "screen.state":
             return f"Active window: {d.get('active_app')} — '{d.get('active_window')}'. {d.get('visible_text_summary', '')}".strip()
         return f"{summary}: completed."
