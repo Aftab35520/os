@@ -1,4 +1,4 @@
-"""Unprivileged hardware detector for CPU, RAM, NVIDIA/AMD/Intel GPUs, and drivers."""
+"""Unprivileged hardware detector for x86_64 & ARM64 CPUs, RAM, GPUs, and drivers."""
 
 from __future__ import annotations
 
@@ -14,6 +14,19 @@ from core.hardware.models import AccelBackend, CPUInfo, GPUInfo, HardwareProfile
 
 CommandFn = Callable[[list[str]], tuple[int, str]]
 
+ARM_IMPLEMENTERS = {
+    "0x41": "ARM",
+    "0x42": "Broadcom",
+    "0x43": "Cavium",
+    "0x46": "Fujitsu",
+    "0x4e": "NVIDIA",
+    "0x50": "APM",
+    "0x51": "Qualcomm",
+    "0x53": "Samsung",
+    "0x61": "Apple",
+    "0xc0": "Ampere",
+}
+
 
 def _default_run(cmd: list[str]) -> tuple[int, str]:
     try:
@@ -24,40 +37,71 @@ def _default_run(cmd: list[str]) -> tuple[int, str]:
 
 
 class HardwareDetector:
-    """Detects CPU, system memory, GPUs, drivers, and supported AI backends without root."""
+    """Detects x86_64 & ARM64 CPUs, system memory, GPUs, drivers, and AI backends without root."""
 
     def __init__(
         self,
         cmd_runner: CommandFn | None = None,
         drm_root: str | Path = "/sys/class/drm",
         cpuinfo_path: str | Path = "/proc/cpuinfo",
+        dt_model_path: str | Path = "/proc/device-tree/model",
+        arch_override: str | None = None,
     ) -> None:
         self._run = cmd_runner or _default_run
         self._drm_root = Path(drm_root)
         self._cpuinfo_path = Path(cpuinfo_path)
+        self._dt_model_path = Path(dt_model_path)
+        self._arch_override = arch_override
 
     def detect_cpu(self) -> CPUInfo:
-        model = platform.processor() or "Unknown CPU"
+        arch = self._arch_override or platform.machine() or "x86_64"
+        model = platform.processor() or ""
         flags: list[str] = []
+        arm_impl = ""
+        arm_part = ""
+
         if self._cpuinfo_path.exists():
             try:
                 text = self._cpuinfo_path.read_text(encoding="utf-8", errors="ignore")
                 for line in text.splitlines():
-                    if line.startswith("model name") and ":" in line:
-                        model = line.split(":", 1)[1].strip()
-                    elif line.startswith("flags") and ":" in line:
-                        all_flags = set(line.split(":", 1)[1].strip().split())
-                        flags = sorted(f for f in ("avx", "avx2", "avx512f", "fma") if f in all_flags)
-                        break
+                    if ":" not in line:
+                        continue
+                    k, v = (p.strip() for p in line.split(":", 1))
+                    kl = k.lower()
+                    if kl in ("model name", "model", "hardware") and not model:
+                        model = v
+                    elif kl == "cpu implementer" and not arm_impl:
+                        arm_impl = ARM_IMPLEMENTERS.get(v.lower(), v)
+                    elif kl == "cpu part" and not arm_part:
+                        arm_part = v
+                    elif kl in ("flags", "features") and not flags:
+                        all_flags = set(v.split())
+                        wanted = ("avx", "avx2", "avx512f", "fma", "asimd", "neon", "sve", "sve2", "asimddp", "i8mm", "bf16", "fphp")
+                        flags = sorted(f for f in wanted if f in all_flags)
             except OSError:
                 pass
-        if model in ("", "x86_64", "Unknown CPU"):
+
+        if (not model or model in ("x86_64", "aarch64", "arm64")) and self._dt_model_path.exists():
+            try:
+                model = self._dt_model_path.read_text(encoding="utf-8", errors="ignore").rstrip("\x00").strip()
+            except OSError:
+                pass
+
+        if not model or model in ("x86_64", "aarch64", "arm64"):
             rc, out = self._run(["lscpu"])
             if rc == 0:
                 for line in out.splitlines():
                     if line.lower().startswith("model name:"):
-                        model = line.split(":", 1)[1].strip()
-                        break
+                        cand = line.split(":", 1)[1].strip()
+                        if cand and cand != "-":
+                            model = cand
+                            break
+
+        if not model or model in ("x86_64", "aarch64", "arm64"):
+            if arm_impl:
+                model = f"{arm_impl} ARM64 Processor ({arm_part or arch})"
+            else:
+                model = f"Generic {arch} Processor"
 
         physical = psutil.cpu_count(logical=False) or 1
         logical = psutil.cpu_count(logical=True) or physical
@@ -65,7 +109,7 @@ class HardwareDetector:
             model=model,
             physical_cores=physical,
             logical_threads=logical,
-            architecture=platform.machine() or "x86_64",
+            architecture=arch,
             flags=flags,
         )
 
@@ -126,18 +170,24 @@ class HardwareDetector:
         has_rocm_smi = shutil.which("rocm-smi") is not None
         has_ze = any(
             Path(p).exists()
-            for p in ("/usr/lib/x86_64-linux-gnu/libze_loader.so.1", "/usr/lib/libze_loader.so.1")
+            for p in (
+                "/usr/lib/x86_64-linux-gnu/libze_loader.so.1",
+                "/usr/lib/aarch64-linux-gnu/libze_loader.so.1",
+                "/usr/lib/libze_loader.so.1",
+            )
         )
 
         for card_dir in sorted(self._drm_root.glob("card[0-9]*")):
             dev_dir = card_dir / "device"
             vendor_file = dev_dir / "vendor"
-            if not vendor_file.exists():
-                continue
-            try:
-                vendor_hex = vendor_file.read_text(encoding="utf-8").strip().lower()
-            except OSError:
-                continue
+            driver_link = dev_dir / "driver"
+            driver_name = driver_link.resolve().name if driver_link.exists() else ""
+            vendor_hex = ""
+            if vendor_file.exists():
+                try:
+                    vendor_hex = vendor_file.read_text(encoding="utf-8").strip().lower()
+                except OSError:
+                    pass
 
             if vendor_hex == "0x1002":
                 vram_total = self._read_int(dev_dir / "mem_info_vram_total") // (1024 * 1024)
@@ -165,7 +215,7 @@ class HardwareDetector:
             elif vendor_hex == "0x8086":
                 vram_total = self._read_int(dev_dir / "lmem_total_bytes") // (1024 * 1024)
                 backends = ["intel-sycl", "vulkan"] if has_ze else ["vulkan"]
-                driver = "xe" if (dev_dir / "driver").resolve().name == "xe" else "i915"
+                driver = "xe" if driver_name == "xe" else "i915"
                 gpus.append(
                     GPUInfo(
                         index=len(gpus),
@@ -177,6 +227,21 @@ class HardwareDetector:
                         driver=driver,
                         backends=backends,
                         healthy=has_ze or vram_total >= 2048,
+                    )
+                )
+            elif driver_name in ("msm", "panfrost", "panthor", "adreno"):
+                # ARM64 integrated GPU (Qualcomm Adreno / ARM Mali) uses unified RAM; classify cleanly
+                gpus.append(
+                    GPUInfo(
+                        index=len(gpus),
+                        vendor="none",
+                        model=f"ARM SoC GPU ({driver_name})",
+                        vram_total_mb=0,
+                        vram_free_mb=0,
+                        vram_used_mb=0,
+                        driver=driver_name,
+                        backends=["vulkan"],
+                        healthy=False,
                     )
                 )
         return gpus

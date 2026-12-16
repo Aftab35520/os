@@ -44,7 +44,6 @@ def test_amd_sysfs_hybrid_offload(tmp_path: Path):
     assert gpus[0].vendor == "amd"
     assert "vulkan" in gpus[0].backends
 
-    # 3.5 GB free * 0.85 = 3046 MB VRAM: fits 3B full GPU, or hybrid for larger if constrained
     profile = HardwareProfile(
         cpu=CPUInfo(model="EPYC", physical_cores=8, logical_threads=16, architecture="x86_64"),
         memory=MemoryInfo(total_mb=16384, available_mb=14000, used_mb=2384, percent=14.5),
@@ -53,6 +52,51 @@ def test_amd_sysfs_hybrid_offload(tmp_path: Path):
     opt = ModelOptimizer(override_path=tmp_path / "ov.json")
     plan = opt.select_plan(profile)
     assert plan.execution_mode in ("gpu", "hybrid")
+
+
+def test_arm64_cpu_detection_and_model_selection(tmp_path: Path):
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text(
+        "processor\t: 0\n"
+        "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 asimddp sve\n"
+        "CPU implementer\t: 0x51\n"
+        "CPU part\t: 0x805\n",
+        encoding="utf-8",
+    )
+    dt_model = tmp_path / "dt_model"
+    dt_model.write_text("Qualcomm Snapdragon X Elite ARM64\x00", encoding="utf-8")
+
+    det = HardwareDetector(
+        cmd_runner=lambda _c: (1, ""),
+        drm_root=tmp_path / "no_drm",
+        cpuinfo_path=cpuinfo,
+        dt_model_path=dt_model,
+        arch_override="aarch64",
+    )
+    cpu = det.detect_cpu()
+    assert cpu.architecture == "aarch64"
+    assert "Qualcomm" in cpu.model
+    assert "asimd" in cpu.flags
+    assert "sve" in cpu.flags
+
+    profile = HardwareProfile(
+        cpu=cpu,
+        memory=MemoryInfo(total_mb=16384, available_mb=12000, used_mb=4384, percent=26.7),
+        gpus=[],
+    )
+    opt = ModelOptimizer(override_path=tmp_path / "ov.json")
+    plan = opt.select_plan(profile)
+    assert plan.execution_mode == "cpu"
+    assert plan.backend == "cpu"
+    assert plan.selected_model == "llama3.1:8b-instruct-q4_K_M"
+
+    low_mem = HardwareProfile(
+        cpu=cpu,
+        memory=MemoryInfo(total_mb=4096, available_mb=2200, used_mb=1896, percent=46.3),
+        gpus=[],
+    )
+    low_plan = opt.select_plan(low_mem)
+    assert low_plan.selected_model == "qwen2.5:0.5b-instruct-q4_K_M"
 
 
 def test_low_ram_cpu_never_exhausts_memory(tmp_path: Path):
@@ -67,7 +111,6 @@ def test_low_ram_cpu_never_exhausts_memory(tmp_path: Path):
     assert plan.estimated_ram_mb <= opt.safe_ram_budget_mb(profile)
     assert plan.selected_model == "qwen2.5:0.5b-instruct-q4_K_M"
 
-    # Unsafe manual override requesting 70B on 4 GB RAM must be safely rejected
     safe_plan = opt.select_plan(
         profile,
         override=HardwareOverride(enabled=True, mode="cpu", model_name="llama3.1:70b-instruct-q4_K_M"),
@@ -90,12 +133,10 @@ def test_gpu_failure_fallback_recovery_and_no_thrashing(tmp_path: Path):
     assert mon.active_plan.execution_mode == "gpu"
     initial_reloads = mon.model_reload_count
 
-    # Stable refreshes must NOT trigger unnecessary model reloads
     mon.refresh()
     mon.refresh()
     assert mon.model_reload_count == initial_reloads
 
-    # Simulate GPU failure -> falls back to CPU after 2 failures
     state["gpu_up"] = False
     mon.refresh()
     assert mon.fallback_active is False
@@ -104,7 +145,6 @@ def test_gpu_failure_fallback_recovery_and_no_thrashing(tmp_path: Path):
     assert mon.active_plan.execution_mode == "cpu"
     assert mon.model_reload_count == initial_reloads + 1
 
-    # GPU recovers -> requires 3 consecutive healthy checks before promoting back
     state["gpu_up"] = True
     mon.refresh()
     assert mon.fallback_active is True
