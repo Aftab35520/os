@@ -218,6 +218,37 @@ def get_screen() -> dict[str, Any]:
     return engine.broker.execute(CapabilityRequest(capability="screen.state")).data
 
 
+
+class ScreenInteractBody(BaseModel):
+    action: str = "click"
+    element_name: str
+    text: str = ""
+
+
+class ScreenSnapshotBody(BaseModel):
+    app_name: str
+    window_title: str
+    elements: list[dict[str, Any]]
+    dialogs: list[str] = []
+
+
+@app.post("/api/screen/interact")
+def screen_interact(body: ScreenInteractBody) -> dict[str, Any]:
+    return engine.broker.execute(
+        CapabilityRequest(
+            capability="screen.interact",
+            params={"action": body.action, "element_name": body.element_name, "text": body.text},
+            caller_id="aion-ui",
+        )
+    ).model_dump()
+
+
+@app.post("/api/screen/snapshot")
+def screen_snapshot(body: ScreenSnapshotBody) -> dict[str, Any]:
+    return engine.screen.update_from_snapshot(
+        body.app_name, body.window_title, body.elements, dialogs=body.dialogs
+    )
+
 @app.get("/api/tasks")
 def list_tasks() -> dict[str, Any]:
     return {"tasks": engine.tasks.history()}

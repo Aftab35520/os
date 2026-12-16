@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Check, Eye, Mic, RotateCcw, Send, ShieldAlert, Sparkles, Square, X } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Check, Eye, Mic, MicOff, RotateCcw, Send, ShieldAlert, Sparkles, Square, X } from "lucide-react";
 import { api } from "../api/client";
 import type { ApprovalTicket, CapabilityResult } from "../types/aion";
 
@@ -15,27 +15,44 @@ interface ChatItem {
 
 const SUGGESTIONS = [
   "Why is my computer slow?",
-  "Check GPU and AI model hardware status",
+  "What buttons are on my screen?",
   "Organize my Downloads folder by file type",
-  "Find duplicate files in Documents",
+  "Switch to light mode",
   "Read /boot/grub/grub.cfg (security test)",
 ];
 
 export const CommandCenter: React.FC = () => {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [screenLabel, setScreenLabel] = useState("AION Desktop Shell");
+  const [handsFree, setHandsFree] = useState(false);
+  const [screenLabel, setScreenLabel] = useState("AION Desktop Shell (AT-SPI2)");
+  const recRef = useRef<{ stop: () => void } | null>(null);
   const [items, setItems] = useState<ChatItem[]>([
     {
       id: "welcome",
       role: "assistant",
-      text: "AION Intelligence is active (streaming + Whisper/Piper voice ready). Ask in English or Hinglish — all system actions are validated by the Permission Broker.",
+      text: "AION Voice & AI Control ready. Say 'Hey AION...' or type any command. Normal actions run immediately with rollback; only high-risk tasks ask confirmation.",
     },
   ]);
 
   useEffect(() => {
-    api.screen().then((s) => setScreenLabel(`${s.active_app} (${s.atspi_available ? "AT-SPI2 Live" : "Event Ready"})`)).catch(() => {});
+    const syncScreen = () => {
+      api.screen().then((s) => {
+        setScreenLabel(`${s.active_app} • ${s.atspi_available ? "AT-SPI2 Live" : "No-Screenshot UI Tree"}`);
+      }).catch(() => {});
+    };
+    syncScreen();
+    const id = setInterval(syncScreen, 5000);
+    return () => clearInterval(id);
   }, []);
+
+  const speakIfHandsFree = (text: string) => {
+    if (!handsFree || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text.slice(0, 220)));
+    } catch {}
+  };
 
   const submit = async (text: string) => {
     const q = text.trim();
@@ -87,9 +104,11 @@ export const CommandCenter: React.FC = () => {
                   : it
               )
             );
+            speakIfHandsFree(p.reply);
           }
         }
       }
+      if (acc) speakIfHandsFree(acc);
     } catch (err) {
       setItems((prev) => prev.map((it) => (it.id === botId ? { ...it, text: String(err), status: "error" } : it)));
     } finally {
@@ -124,29 +143,48 @@ export const CommandCenter: React.FC = () => {
     setItems((prev) => [...prev, { id: `rb-${Date.now()}`, role: "assistant", text: `Rollback completed (${JSON.stringify(res.data)}).` }]);
   };
 
-  const startVoice = () => {
-    const SR = (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; start: () => void } }).webkitSpeechRecognition;
+  const toggleVoice = () => {
+    if (handsFree) {
+      setHandsFree(false);
+      recRef.current?.stop();
+      recRef.current = null;
+      return;
+    }
+    const SR = (window as unknown as {
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        continuous: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        start: () => void;
+        stop: () => void;
+      };
+    }).webkitSpeechRecognition;
     if (!SR) {
-      setItems((prev) => [...prev, { id: `v-${Date.now()}`, role: "assistant", text: "Browser SpeechRecognition unavailable here; AION Whisper/Piper API (/api/voice/command) is active for WAV/voice input." }]);
+      setItems((prev) => [...prev, { id: `v-${Date.now()}`, role: "assistant", text: "Browser SpeechRecognition unavailable here; Whisper STT (/api/voice/command) handles WAV audio input." }]);
       return;
     }
     const rec = new SR();
     rec.lang = "en-IN";
+    rec.continuous = true;
     rec.onresult = (e) => {
-      const transcript = e.results[0]?.[0]?.transcript;
+      const last = e.results[e.results.length - 1];
+      const transcript = last?.[0]?.transcript;
       if (transcript) submit(transcript);
     };
     rec.start();
+    recRef.current = rec;
+    setHandsFree(true);
   };
 
   const stopVoice = async () => {
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     await fetch("/api/voice/interrupt", { method: "POST" }).catch(() => {});
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-        <span className="badge"><Sparkles size={12} /> Broker-Protected Streaming AI</span>
+        <span className="badge"><Sparkles size={12} /> Risk-Aware AI Control</span>
         <span className="badge ok"><Eye size={12} /> {screenLabel}</span>
       </div>
 
@@ -175,7 +213,7 @@ export const CommandCenter: React.FC = () => {
             )}
             {m.ticket && m.ticket.status === "pending" && (
               <div className="card" style={{ marginTop: 10, background: "var(--surface-elevated)" }}>
-                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Approval Required: {m.ticket.summary}</div>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>High-Risk Confirmation: {m.ticket.summary}</div>
                 <pre className="mono muted" style={{ fontSize: 11, maxHeight: 90, overflow: "auto", marginBottom: 8 }}>
                   {JSON.stringify(m.ticket.preview, null, 2)}
                 </pre>
@@ -201,9 +239,11 @@ export const CommandCenter: React.FC = () => {
           className="input"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask AION in English or Hinglish..."
+          placeholder="Say 'Hey AION...' or type any command..."
         />
-        <button type="button" className="btn" onClick={startVoice} title="Voice Input"><Mic size={16} /></button>
+        <button type="button" className={`btn ${handsFree ? "primary" : ""}`} onClick={toggleVoice} title="Hands-Free Voice Control">
+          {handsFree ? <Mic size={16} /> : <MicOff size={16} />}
+        </button>
         <button type="button" className="btn" onClick={stopVoice} title="Interrupt Speech"><Square size={14} /></button>
         <button type="submit" className="btn primary" disabled={busy}><Send size={16} /></button>
       </form>

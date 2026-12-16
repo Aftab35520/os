@@ -2,7 +2,6 @@ import io
 import math
 import struct
 import wave
-import httpx
 from fastapi.testclient import TestClient
 
 from core.ai.server import app, engine
@@ -26,23 +25,18 @@ def test_voice_language_detection_hinglish_and_privacy_mute():
     assert vs.detect_language_variant("Downloads folder saaf karo", "en") == "hinglish"
     assert vs.detect_language_variant("Organize my downloads", "en") == "en"
 
-    # Mic privacy mute enforcement via brokered SettingsManager
-    req = engine.broker.execute(CapabilityRequest(capability="settings.set", params={"key": "mic_privacy_muted", "value": True}))
-    tok = req.approval_ticket.token_id
-    engine.broker.approvals.decide(tok, True)
-    engine.broker.execute(CapabilityRequest(capability="settings.set", params={"key": "mic_privacy_muted", "value": True}, approval_token=tok))
+    # Low-risk settings.set now executes immediately without approval prompt
+    r_mute = engine.broker.execute(CapabilityRequest(capability="settings.set", params={"key": "mic_privacy_muted", "value": True}))
+    assert r_mute.status == "ok"
 
     client = TestClient(app)
     r = client.post("/api/voice/command", data={"transcript": "Check RAM usage"})
     assert r.status_code == 403
 
-    # Unmute and verify Hinglish voice command + interruptible TTS
-    req2 = engine.broker.execute(CapabilityRequest(capability="settings.set", params={"key": "mic_privacy_muted", "value": False}))
-    tok2 = req2.approval_ticket.token_id
-    engine.broker.approvals.decide(tok2, True)
-    engine.broker.execute(CapabilityRequest(capability="settings.set", params={"key": "mic_privacy_muted", "value": False}, approval_token=tok2))
+    r_unmute = engine.broker.execute(CapabilityRequest(capability="settings.set", params={"key": "mic_privacy_muted", "value": False}))
+    assert r_unmute.status == "ok"
 
-    ok = client.post("/api/voice/command", data={"transcript": "RAM kitna use ho raha hai"})
+    ok = client.post("/api/voice/command", data={"transcript": "Hey AION RAM kitna use ho raha hai"})
     assert ok.status_code == 200
     body = ok.json()
     assert body["language"] == "hinglish"
@@ -51,6 +45,54 @@ def test_voice_language_detection_hinglish_and_privacy_mute():
     intr = client.post("/api/voice/interrupt")
     assert intr.status_code == 200
     assert intr.json()["interrupted"] is True
+
+
+def test_voice_full_pc_and_no_screenshot_ui_control(isolated_engine):
+    eng, docs, _, _ = isolated_engine
+    import asyncio
+
+    # Populate structured UI tree (zero screenshots)
+    eng.screen.update_from_snapshot(
+        "LibreOffice Writer",
+        "Project_Proposal.odt",
+        [
+            {"id": "b1", "role": "push button", "name": "Save", "text": "Save"},
+            {"id": "b2", "role": "push button", "name": "Export PDF", "text": "Export PDF"},
+            {"id": "f1", "role": "text", "name": "Search", "text": ""},
+            {"id": "l1", "role": "label", "name": "Body", "text": "AION Q4 architecture summary"},
+        ],
+    )
+
+    # 1. Voice inspects current UI buttons & text without screenshots
+    ui_res = asyncio.run(eng.process_command("Hey AION what buttons are visible on my screen?"))
+    assert ui_res["status"] == "ok"
+    assert "Save" in ui_res["reply"] and "Export PDF" in ui_res["reply"]
+    assert ui_res["result"]["data"]["screenshot_used"] is False
+
+    # 2. Voice clicks UI button & enters text directly (no confirmation nag)
+    click_res = asyncio.run(eng.process_command("Hey AION click Save"))
+    assert click_res["status"] == "ok"
+    assert click_res["result"]["data"]["verified"] is True
+
+    type_res = asyncio.run(eng.process_command("Hey AION type quarterly budget in Search"))
+    assert type_res["status"] == "ok"
+    assert type_res["result"]["data"]["value"] == "quarterly budget"
+
+    # 3. Voice changes settings directly (no confirmation nag)
+    theme_res = asyncio.run(eng.process_command("Hey AION switch to light mode"))
+    assert theme_res["status"] == "ok"
+    assert eng.settings.get_settings()["preferences"]["theme"] == "light"
+
+    # 4. Multi-step voice command chaining (create folder + check RAM)
+    chain_res = asyncio.run(eng.process_command("Hey AION create folder VoiceReports in Documents and check RAM usage"))
+    assert chain_res["status"] == "completed"
+    assert (docs / "VoiceReports").is_dir()
+
+    # 5. High-risk command still requires approval
+    del_target = docs / "temp.txt"
+    del_target.write_text("hi", encoding="utf-8")
+    del_res = asyncio.run(eng.process_command(f"Hey AION delete {del_target}"))
+    assert del_res["status"] == "approval_required"
 
 
 def test_whisper_wav_transcription_runs_end_to_end():

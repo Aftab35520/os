@@ -3,15 +3,18 @@ import pytest
 import yaml
 
 from core.ai.engine import AIONEngine
+from managers.settings.manager import SettingsManager
 
 
 @pytest.fixture
-def isolated_engine(tmp_path: Path):
-    allowed_docs = tmp_path / "home" / "Documents"
-    allowed_dl = tmp_path / "home" / "Downloads"
+def isolated_engine(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    allowed_docs = fake_home / "Documents"
+    allowed_dl = fake_home / "Downloads"
     trash_dir = tmp_path / "trash"
     allowed_docs.mkdir(parents=True)
     allowed_dl.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(fake_home))
 
     base_policy = yaml.safe_load(Path("/opt/aion/config/policy.yaml").read_text(encoding="utf-8"))
     base_policy["broker"]["db_path"] = str(tmp_path / "aion.db")
@@ -23,4 +26,5 @@ def isolated_engine(tmp_path: Path):
     policy_file.write_text(yaml.safe_dump(base_policy), encoding="utf-8")
 
     engine = AIONEngine(policy_path=policy_file)
+    engine.settings = SettingsManager(engine.broker, config_path=tmp_path / "settings.json")
     return engine, allowed_docs, allowed_dl, tmp_path

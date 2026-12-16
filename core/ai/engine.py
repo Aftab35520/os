@@ -23,7 +23,7 @@ from managers.settings.manager import SettingsManager
 
 
 class AIONEngine:
-    """Coordinates natural-language understanding, streaming, planning, security checks, and execution."""
+    """Coordinates natural-language/voice understanding, live UI awareness, broker checks, and execution."""
 
     def __init__(
         self,
@@ -39,13 +39,14 @@ class AIONEngine:
         self.apps = AppManager(self.broker, db_path=db_path)
         self.settings = SettingsManager(self.broker)
         self.screen = ScreenObserver(self.broker)
+        self.screen.start_event_listener()
         self.tasks = TaskAutomationEngine(self.broker, db_path=db_path)
         self.memory = AIMemoryStore()
         self.voice = VoiceService()
         self.provider: LLMProvider = provider or OllamaProvider(monitor=self.monitor)
 
         self.broker.register("hardware.status", lambda _p: self.monitor.snapshot().model_dump())
-        self.broker.register("hardware.override", self._handle_hardware_override, preview=lambda p: ("Update AI hardware inference override", p))
+        self.broker.register("hardware.override", self._handle_hardware_override)
 
     def _handle_hardware_override(self, params: dict[str, Any]) -> dict[str, Any]:
         ov = HardwareOverride.model_validate(params)
@@ -56,18 +57,38 @@ class AIONEngine:
         plan = self.monitor.active_plan
         models = await self.provider.list_models()
         if models and plan.selected_model not in models:
-            # Prefer a pulled model matching current memory-safe plan
             plan = plan.model_copy(update={"selected_model": models[0]})
         return plan, models
 
     def _build_llm_messages(self, user_input: str) -> list[dict[str, str]]:
-        screen_ctx = self.screen.get_state()
+        ui_ctx = self.screen.prompt_context_summary()
         sys_prompt = (
-            "You are AION, a secure AI-native Linux OS intelligence layer. "
-            f"Active desktop app: {screen_ctx.get('active_app')} ({screen_ctx.get('active_window')}). "
+            "You are AION, a voice-first AI-native Linux OS intelligence layer. "
+            f"Live Desktop UI State (from AT-SPI2 accessibility tree, no screenshots): {ui_ctx}. "
             "Be concise. Never claim root or arbitrary shell access."
         )
         return [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_input}]
+
+    def _execute_capability_smart(self, cap: str, params: dict[str, Any], approval_token: str | None) -> CapabilityResult:
+        res = self.broker.execute(
+            CapabilityRequest(capability=cap, params=params, caller_id="aion-ai", approval_token=approval_token)
+        )
+        # If exact app_id wasn't found during app.launch, search installed apps and launch best match
+        if cap == "app.launch" and res.status == "error" and params.get("app_id"):
+            search_res = self.broker.execute(
+                CapabilityRequest(capability="app.search", params={"query": params["app_id"]}, caller_id="aion-ai")
+            )
+            matches = search_res.data.get("apps", []) if search_res.status == "ok" else []
+            if matches:
+                return self.broker.execute(
+                    CapabilityRequest(
+                        capability="app.launch",
+                        params={"app_id": matches[0]["id"]},
+                        caller_id="aion-ai",
+                        approval_token=approval_token,
+                    )
+                )
+        return res
 
     async def process_command(self, user_input: str, approval_token: str | None = None) -> dict[str, Any]:
         self.memory.add_message("user", user_input)
@@ -85,14 +106,7 @@ class AIONEngine:
             return {"intent": "hardware_status", "reply": reply, "data": telemetry.model_dump(), "status": "ok"}
 
         if intent.kind == "capability" and intent.capability:
-            res: CapabilityResult = self.broker.execute(
-                CapabilityRequest(
-                    capability=intent.capability,
-                    params=intent.params or {},
-                    caller_id="aion-ai",
-                    approval_token=approval_token,
-                )
-            )
+            res = self._execute_capability_smart(intent.capability, intent.params or {}, approval_token)
             reply = self._format_capability_reply(res, intent.summary)
             self.memory.add_message("assistant", reply, intent=intent.capability)
             return {"intent": intent.capability, "reply": reply, "status": res.status, "result": res.model_dump()}
@@ -119,13 +133,12 @@ class AIONEngine:
 
         reply = (
             f"AION deterministic engine active (selected model: {plan.selected_model} via {plan.backend}). "
-            "Try asking about RAM, GPU status, organizing Downloads, duplicate files, apps, or settings."
+            "Say any command: open apps, create/organize files, click/type on UI buttons, check RAM/GPU, or change settings."
         )
         self.memory.add_message("assistant", reply, intent="deterministic_fallback")
         return {"intent": "deterministic_fallback", "reply": reply, "status": "ok"}
 
     async def stream_command(self, user_input: str, approval_token: str | None = None) -> AsyncIterator[str]:
-        """Yield SSE frames for real-time streaming responses in the Command Center."""
         intent = route_user_input(user_input)
         if intent.kind != "llm_chat":
             res = await self.process_command(user_input, approval_token=approval_token)
@@ -161,7 +174,7 @@ class AIONEngine:
         if res.status == "denied":
             return f"Blocked by AION Security Broker: {res.message}"
         if res.status == "approval_required" and res.approval_ticket:
-            return f"Confirmation required: {res.approval_ticket.summary}. Approve in the AI Command Center to proceed."
+            return f"High-risk confirmation required: {res.approval_ticket.summary}. Approve to proceed."
         if res.status == "error":
             return f"Operation failed: {res.message}"
         d = res.data
@@ -169,30 +182,39 @@ class AIONEngine:
             return f"Found {d.get('count', 0)} matching file(s) for '{d.get('query', '')}'."
         if res.capability == "fs.duplicates":
             return f"Scanned '{d.get('path')}': found {d.get('group_count', 0)} duplicate file group(s)."
+        if res.capability == "fs.organize_execute":
+            return f"Organized {d.get('moved_count', 0)} file(s) in '{d.get('path')}' (reversible via undo)."
         if res.capability == "fs.large_files":
             files = d.get("files", [])
             if not files:
                 return f"No files above threshold found in '{d.get('path')}'."
             top = ", ".join(f"{f['name']} ({round(f['size_bytes']/1024, 1)} KB)" for f in files[:3])
             return f"Largest files in '{d.get('path')}': {top}."
-        if res.capability == "app.search":
-            apps = d.get("apps", [])
-            if not apps:
-                return f"No installed application matched '{d.get('query', '')}'."
-            return "Matching applications: " + ", ".join(a["name"] for a in apps[:5]) + "."
+        if res.capability == "app.launch":
+            return f"Launched {d.get('name', d.get('launched'))}."
+        if res.capability == "app.list":
+            return f"Discovered {d.get('count', 0)} applications."
         if res.capability == "screen.state":
-            return f"Active window: {d.get('active_app')} — '{d.get('active_window')}'. {d.get('visible_text_summary', '')}".strip()
+            btns = ", ".join(b.get("name", "") for b in d.get("buttons", [])[:8] if b.get("name")) or "none"
+            flds = ", ".join(f.get("name", "") for f in d.get("text_fields", [])[:5] if f.get("name")) or "none"
+            return (
+                f"Active: {d.get('active_app')} — '{d.get('active_window')}' (no screenshots). "
+                f"Buttons: [{btns}]. Fields: [{flds}]. Text: {d.get('visible_text_summary', '')[:250]}"
+            ).strip()
+        if res.capability == "screen.interact":
+            return f"Executed UI {d.get('action')} on '{d.get('target')}' ({d.get('executed_via')})."
         return f"{summary}: completed."
 
     @staticmethod
     def _format_multistep_reply(executed: dict[str, Any]) -> str:
         results = executed.get("results", [])
-        if len(results) >= 2:
-            snap = results[0]["result"].get("data", {})
-            procs = results[1]["result"].get("data", {}).get("processes", [])
+        if any(r["capability"] == "resource.processes" for r in results):
+            snap = next((r["result"].get("data", {}) for r in results if r["capability"] == "resource.snapshot"), {})
+            procs = next((r["result"].get("data", {}).get("processes", []) for r in results if r["capability"] == "resource.processes"), [])
             top_str = ", ".join(f"{p['name']} ({p['memory_mb']} MB)" for p in procs[:3])
             return (
                 f"CPU: {snap.get('cpu_percent')}% | RAM: {snap.get('ram_used_mb')}/{snap.get('ram_total_mb')} MB "
                 f"({snap.get('ram_percent')}%). Top memory consumers: {top_str}."
             )
-        return f"Task '{executed.get('title')}' finished with status '{executed.get('status')}'."
+        summary = "; ".join(f"{r['capability']}={r['result'].get('status')}" for r in results)
+        return f"Workflow '{executed.get('title')}' ({executed.get('status')}): {summary}."

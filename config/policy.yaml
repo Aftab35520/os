@@ -52,7 +52,6 @@ security:
 
   trash_dir: ~/.local/share/Trash/aion
 
-  # Only these explicit capabilities exist; arbitrary shell commands do not exist in the broker
   allowed_capabilities:
     - fs.list
     - fs.search
@@ -86,15 +85,13 @@ security:
     - hardware.status
     - hardware.override
 
+  # Risk-based policy: ask confirmation ONLY for high-risk / irreversible / failure-prone system changes.
+  # Reversible file moves/organizes, settings, app launches, and normal UI clicks execute immediately with rollback + audit.
   approval_required:
     - fs.delete
-    - fs.move
-    - fs.organize_execute
     - app.install
     - app.uninstall
     - proc.terminate
-    - settings.set
-    - screen.interact
 
 hardware:
   poll_interval_seconds: 5
