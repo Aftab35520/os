@@ -66,15 +66,17 @@ chroot "$ROOTFS" bash -c '
 '
 
 mkdir -p "$ROOTFS/opt/aion"
-tar -C /opt/aion \
-  --exclude='data/ollama-models' \
-  --exclude='desktop/ui/node_modules' \
-  --exclude='dist' \
-  --exclude='.git' \
-  --exclude='.pytest_cache' \
-  --exclude='logs/*' \
-  --exclude='data/*.db*' \
+tar -C /opt/aion --anchored \
+  --exclude='./data/ollama-models' \
+  --exclude='./desktop/ui/node_modules' \
+  --exclude='./dist' \
+  --exclude='./.git' \
+  --exclude='./.pytest_cache' \
+  --exclude='./logs/*' \
+  --exclude='./data/*.db*' \
   -cf - . | tar -C "$ROOTFS/opt/aion" -xf -
+mkdir -p "$ROOTFS/opt/aion/logs" "$ROOTFS/opt/aion/data" "$ROOTFS/opt/aion/run" "$ROOTFS/home/aion/"{Documents,Downloads,Desktop,Projects}
+chroot "$ROOTFS" chown -R aion:aion /opt/aion/data /opt/aion/logs /opt/aion/run /home/aion
 
 cat <<'SVC' > "$ROOTFS/etc/systemd/system/aion-firstboot.service"
 [Unit]
@@ -98,8 +100,11 @@ After=network.target dbus.service aion-firstboot.service
 
 [Service]
 Type=simple
+User=aion
+Group=aion
 WorkingDirectory=/opt/aion
 Environment=PYTHONPATH=/opt/aion
+Environment=HOME=/home/aion
 ExecStart=/opt/aion/.venv/bin/uvicorn core.ai.server:app --host 127.0.0.1 --port 8787
 Restart=on-failure
 RestartSec=2

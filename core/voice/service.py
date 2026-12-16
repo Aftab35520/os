@@ -9,8 +9,6 @@ import wave
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 HINGLISH_MARKERS = re.compile(
     r"\b(karo|kholo|dhundo|batao|badhao|kam|band|chalu|mera|meri|mere|kya|hai|bhai|saaf|badi|sabhi)\b",
     re.IGNORECASE,
@@ -43,7 +41,8 @@ class VoiceService:
         return self._whisper
 
     @staticmethod
-    def _decode_pcm_wav(audio_bytes: bytes) -> np.ndarray:
+    def _decode_pcm_wav(audio_bytes: bytes):
+        import numpy as np
         """Decode standard PCM WAV into 16kHz mono float32 ndarray (avoids PyAV version issues)."""
         with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
             channels = wf.getnchannels()
