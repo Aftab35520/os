@@ -33,10 +33,10 @@ interface WindowState {
 }
 
 const INITIAL_WINDOWS: WindowState[] = [
-  { id: "ai", title: "AION Command Center", open: true, minimized: false, z: 20, desktop: 1, pos: { x: 140, y: 40, w: 660, h: 490 } },
-  { id: "files", title: "AION Files", open: false, minimized: false, z: 10, desktop: 1, pos: { x: 200, y: 65, w: 720, h: 470 } },
-  { id: "monitor", title: "Resource Monitor", open: false, minimized: false, z: 11, desktop: 1, pos: { x: 250, y: 80, w: 680, h: 470 } },
-  { id: "settings", title: "AION Settings", open: false, minimized: false, z: 12, desktop: 1, pos: { x: 180, y: 55, w: 760, h: 510 } },
+  { id: "ai", title: "AION Command Center", open: true, minimized: false, z: 20, desktop: 1, pos: { x: 130, y: 36, w: 660, h: 490 } },
+  { id: "files", title: "AION Files", open: false, minimized: false, z: 10, desktop: 1, pos: { x: 195, y: 60, w: 720, h: 470 } },
+  { id: "monitor", title: "Resource Monitor", open: false, minimized: false, z: 11, desktop: 1, pos: { x: 245, y: 76, w: 680, h: 470 } },
+  { id: "settings", title: "AION Settings", open: false, minimized: false, z: 12, desktop: 1, pos: { x: 175, y: 52, w: 760, h: 510 } },
 ];
 
 export const App: React.FC = () => {
@@ -50,6 +50,7 @@ export const App: React.FC = () => {
   const [appQuery, setAppQuery] = useState("");
   const [apps, setApps] = useState<Array<{ id: string; name: string; comment: string }>>([]);
   const [hwBadge, setHwBadge] = useState("AI: Initializing");
+  const [events, setEvents] = useState<Array<{ source: string; level: string; title: string; detail: string }>>([]);
   const [clock, setClock] = useState(() => new Date());
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
 
@@ -58,9 +59,17 @@ export const App: React.FC = () => {
   }, [theme]);
 
   useEffect(() => {
-    const t = setInterval(() => setClock(new Date()), 10000);
-    api.health().then((h) => setHwBadge(`${h.active_model} • ${h.execution_mode.toUpperCase()}`)).catch(() => {});
+    const refresh = () => {
+      api.health().then((h) => setHwBadge(`${h.active_model} • ${h.execution_mode.toUpperCase()}`)).catch(() => {});
+      api.events().then((e) => setEvents(e.events.slice(0, 8))).catch(() => {});
+    };
+    const t = setInterval(() => { setClock(new Date()); refresh(); }, 5000);
+    refresh();
     api.apps().then((r) => setApps(r.apps)).catch(() => {});
+    api.settings().then((s) => {
+      const th = s.preferences.theme;
+      if (th === "dark" || th === "light") setTheme(th);
+    }).catch(() => {});
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.key.toLowerCase() === "k") || (e.altKey && e.code === "Space")) {
         e.preventDefault();
@@ -107,7 +116,7 @@ export const App: React.FC = () => {
           <div style={{ fontSize: 44, fontWeight: 700, marginBottom: 4 }}>
             {clock.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </div>
-          <div className="muted" style={{ marginBottom: 20 }}>AION OS • Locked Session (ubuntu)</div>
+          <div className="muted" style={{ marginBottom: 20 }}>AION OS • Locked Session</div>
           <button className="btn primary" style={{ width: "100%", justifyContent: "center" }} onClick={() => setLocked(false)}>
             Unlock Workspace
           </button>
@@ -125,7 +134,6 @@ export const App: React.FC = () => {
         setCtxMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      {/* Desktop Icons */}
       <div className="desktop-icons">
         <button className="desktop-icon" onDoubleClick={() => openApp("ai")} onClick={() => openApp("ai")}>
           <Sparkles size={28} color="#60a5fa" /><span>AION AI</span>
@@ -141,7 +149,6 @@ export const App: React.FC = () => {
         </button>
       </div>
 
-      {/* Desktop Context Menu */}
       {ctxMenu && (
         <div className="glass card" style={{ position: "fixed", left: ctxMenu.x, top: ctxMenu.y, zIndex: 980, width: 200, display: "flex", flexDirection: "column", gap: 4 }}>
           <button className="btn" onClick={() => openApp("ai")}><Sparkles size={14} /> Open AI Command</button>
@@ -151,7 +158,6 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Windows */}
       {windows
         .filter((w) => w.open && w.desktop === activeDesktop)
         .map((w) => (
@@ -173,7 +179,6 @@ export const App: React.FC = () => {
           </WindowFrame>
         ))}
 
-      {/* Start Menu */}
       {startOpen && (
         <div className="popover-panel glass start-menu" onClick={(e) => e.stopPropagation()}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
@@ -205,16 +210,15 @@ export const App: React.FC = () => {
             ))}
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14, paddingTop: 10, borderTop: "1px solid var(--border-glass)" }}>
-            <span className="muted">User: ubuntu (Broker Protected)</span>
+            <span className="muted">AION Session (Broker Protected)</span>
             <button className="btn" onClick={() => { setStartOpen(false); setLocked(true); }}><Lock size={14} /> Lock</button>
           </div>
         </div>
       )}
 
-      {/* Quick Settings & Hardware Pill */}
       {quickOpen && (
         <div className="popover-panel glass quick-panel" onClick={(e) => e.stopPropagation()}>
-          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Quick Settings</div>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Quick Settings & Activity</div>
           <div className="grid-2" style={{ marginBottom: 12 }}>
             <button className="btn" onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}>
               {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />} {theme === "dark" ? "Light Mode" : "Dark Mode"}
@@ -223,29 +227,26 @@ export const App: React.FC = () => {
               <Cpu size={14} /> AI Hardware
             </button>
           </div>
-          <div className="card" style={{ fontSize: 12 }}>
+          <div className="card" style={{ fontSize: 12, marginBottom: 10 }}>
             <div style={{ fontWeight: 600, marginBottom: 4 }}>Active AI Engine</div>
             <div className="mono muted">{hwBadge}</div>
+          </div>
+          <div className="card" style={{ fontSize: 11, maxHeight: 190, overflow: "auto" }}>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>Live PC Activity</div>
+            {events.map((ev, i) => (
+              <div key={i} style={{ marginBottom: 5, borderBottom: "1px solid var(--border-glass)", paddingBottom: 4 }}>
+                <b>{ev.title}</b> <span className="muted">({ev.source})</span>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Bottom Taskbar */}
       <div className="taskbar glass" onClick={(e) => e.stopPropagation()}>
         <div className="taskbar-group">
-          <button className="tb-btn tb-orb" onClick={() => { setStartOpen((v) => !v); setQuickOpen(false); }}>
-            AION
-          </button>
-          <button className="tb-btn" onClick={() => openApp("ai")} title="AI Command Center (Ctrl+K)">
-            <Sparkles size={15} /> Ask AI
-          </button>
-          <button
-            className="tb-btn"
-            onClick={() => setActiveDesktop((d) => (d === 1 ? 2 : 1))}
-            title="Switch Virtual Desktop"
-          >
-            <Layers size={14} /> D{activeDesktop}
-          </button>
+          <button className="tb-btn tb-orb" onClick={() => { setStartOpen((v) => !v); setQuickOpen(false); }}>AION</button>
+          <button className="tb-btn" onClick={() => openApp("ai")} title="AI Command Center (Ctrl+K)"><Sparkles size={15} /> Ask AI</button>
+          <button className="tb-btn" onClick={() => setActiveDesktop((d) => (d === 1 ? 2 : 1))} title="Virtual Desktop"><Layers size={14} /> D{activeDesktop}</button>
         </div>
 
         <div className="taskbar-group">
@@ -253,10 +254,7 @@ export const App: React.FC = () => {
             <button
               key={w.id}
               className={`tb-btn ${!w.minimized ? "active" : ""}`}
-              onClick={() => {
-                if (w.minimized) openApp(w.id);
-                else focusWindow(w.id);
-              }}
+              onClick={() => (w.minimized ? openApp(w.id) : focusWindow(w.id))}
             >
               {iconFor(w.id)}
               <span>{w.title.replace("AION ", "")}</span>

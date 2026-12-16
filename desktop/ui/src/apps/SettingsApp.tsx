@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Cpu, Monitor, RefreshCw, Shield, Sliders, SunMoon, AlertTriangle } from "lucide-react";
+import { Cpu, Monitor, RefreshCw, Shield, Sliders, SunMoon, AlertTriangle, Activity } from "lucide-react";
 import { api } from "../api/client";
 import type { HardwareStatusResponse } from "../types/aion";
 
@@ -12,7 +12,9 @@ export const SettingsApp: React.FC<Props> = ({ theme, onToggleTheme }) => {
   const [tab, setTab] = useState<"hardware" | "appearance" | "system" | "security">("hardware");
   const [hw, setHw] = useState<HardwareStatusResponse | null>(null);
   const [sysInfo, setSysInfo] = useState<Record<string, unknown> | null>(null);
+  const [prefs, setPrefs] = useState<Record<string, unknown>>({});
   const [audit, setAudit] = useState<Array<{ id: number; timestamp: string; capability: string; decision: string; reason: string }>>([]);
+  const [events, setEvents] = useState<Array<{ source: string; level: string; title: string; detail: string; timestamp: string }>>([]);
   const [ovMode, setOvMode] = useState("auto");
   const [ovModel, setOvModel] = useState("");
 
@@ -24,10 +26,15 @@ export const SettingsApp: React.FC<Props> = ({ theme, onToggleTheme }) => {
     }).catch(() => {});
   };
 
-  useEffect(() => {
+  const loadAll = () => {
     loadHw();
-    api.settings().then((s) => setSysInfo(s.capabilities)).catch(() => {});
+    api.settings().then((s) => { setSysInfo(s.capabilities); setPrefs(s.preferences); }).catch(() => {});
     api.audit().then((a) => setAudit(a.entries)).catch(() => {});
+    api.events().then((e) => setEvents(e.events)).catch(() => {});
+  };
+
+  useEffect(() => {
+    loadAll();
   }, []);
 
   const applyOverride = async () => {
@@ -45,13 +52,21 @@ export const SettingsApp: React.FC<Props> = ({ theme, onToggleTheme }) => {
     loadHw();
   };
 
+  const savePref = async (key: string, value: unknown) => {
+    await api.updateSettingApproved(key, value);
+    if (key === "theme" && (value === "dark" || value === "light")) {
+      onToggleTheme(value);
+    }
+    loadAll();
+  };
+
   return (
     <div style={{ display: "grid", gridTemplateColumns: "185px 1fr", gap: 14, height: "100%" }}>
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <button className="btn" style={{ justifyContent: "flex-start", background: tab === "hardware" ? "var(--accent-soft)" : undefined }} onClick={() => setTab("hardware")}><Cpu size={14} /> AI Hardware</button>
         <button className="btn" style={{ justifyContent: "flex-start", background: tab === "appearance" ? "var(--accent-soft)" : undefined }} onClick={() => setTab("appearance")}><SunMoon size={14} /> Appearance</button>
-        <button className="btn" style={{ justifyContent: "flex-start", background: tab === "system" ? "var(--accent-soft)" : undefined }} onClick={() => setTab("system")}><Sliders size={14} /> System Devices</button>
-        <button className="btn" style={{ justifyContent: "flex-start", background: tab === "security" ? "var(--accent-soft)" : undefined }} onClick={() => setTab("security")}><Shield size={14} /> Security Audit</button>
+        <button className="btn" style={{ justifyContent: "flex-start", background: tab === "system" ? "var(--accent-soft)" : undefined }} onClick={() => setTab("system")}><Sliders size={14} /> System & Voice</button>
+        <button className="btn" style={{ justifyContent: "flex-start", background: tab === "security" ? "var(--accent-soft)" : undefined }} onClick={() => setTab("security")}><Shield size={14} /> Logs & Audit</button>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}>
@@ -135,31 +150,66 @@ export const SettingsApp: React.FC<Props> = ({ theme, onToggleTheme }) => {
           <div className="card">
             <div style={{ fontWeight: 600, marginBottom: 10 }}>AION Theme & Glass Surface</div>
             <div style={{ display: "flex", gap: 10 }}>
-              <button className={`btn ${theme === "dark" ? "primary" : ""}`} onClick={() => onToggleTheme("dark")}>Dark Glass</button>
-              <button className={`btn ${theme === "light" ? "primary" : ""}`} onClick={() => onToggleTheme("light")}>Light Frosted</button>
+              <button className={`btn ${theme === "dark" ? "primary" : ""}`} onClick={() => savePref("theme", "dark")}>Dark Glass</button>
+              <button className={`btn ${theme === "light" ? "primary" : ""}`} onClick={() => savePref("theme", "light")}>Light Frosted</button>
             </div>
           </div>
         )}
 
         {tab === "system" && (
-          <div className="card">
-            <div style={{ fontWeight: 600, marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Monitor size={15} /> Linux Interface Probes</div>
-            <pre className="mono muted" style={{ fontSize: 12 }}>{JSON.stringify(sysInfo, null, 2)}</pre>
-          </div>
+          <>
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 10 }}>Privacy & Device Controls</div>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <button
+                  className={`btn ${prefs.mic_privacy_muted ? "danger" : "primary"}`}
+                  onClick={() => savePref("mic_privacy_muted", !prefs.mic_privacy_muted)}
+                >
+                  Microphone: {prefs.mic_privacy_muted ? "Muted (Private)" : "Active"}
+                </button>
+                <button className="btn" onClick={() => savePref("volume", Number(prefs.volume ?? 70) === 0 ? 70 : 0)}>
+                  Volume: {String(prefs.volume ?? 70)}%
+                </button>
+                <button className="btn" onClick={() => savePref("brightness", Number(prefs.brightness ?? 80) >= 80 ? 50 : 85)}>
+                  Brightness: {String(prefs.brightness ?? 80)}%
+                </button>
+              </div>
+            </div>
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Monitor size={15} /> Linux Hardware Interfaces</div>
+              <pre className="mono muted" style={{ fontSize: 12 }}>{JSON.stringify(sysInfo, null, 2)}</pre>
+            </div>
+          </>
         )}
 
         {tab === "security" && (
-          <div className="card">
-            <div style={{ fontWeight: 600, marginBottom: 8 }}>Permission Broker Audit Log</div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 340, overflow: "auto" }}>
-              {audit.map((a) => (
-                <div key={a.id} style={{ fontSize: 11, borderBottom: "1px solid var(--border-glass)", paddingBottom: 6 }}>
-                  <span className={`badge ${a.decision === "allowed" ? "ok" : a.decision === "denied" ? "err" : "warn"}`}>{a.decision}</span>{" "}
-                  <b className="mono">{a.capability}</b> — <span className="muted">{a.reason}</span>
-                </div>
-              ))}
+          <>
+            <div className="card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}><Activity size={14} /> Live PC Event Log</div>
+                <button className="btn" onClick={loadAll}><RefreshCw size={12} /> Refresh</button>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflow: "auto" }}>
+                {events.map((ev, idx) => (
+                  <div key={idx} style={{ fontSize: 11, borderBottom: "1px solid var(--border-glass)", paddingBottom: 4 }}>
+                    <span className={`badge ${ev.level === "error" ? "err" : ev.level === "warn" ? "warn" : "ok"}`}>{ev.source}</span>{" "}
+                    <b>{ev.title}</b> — <span className="muted">{ev.detail}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>Permission Broker Audit Log</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflow: "auto" }}>
+                {audit.map((a) => (
+                  <div key={a.id} style={{ fontSize: 11, borderBottom: "1px solid var(--border-glass)", paddingBottom: 6 }}>
+                    <span className={`badge ${a.decision === "allowed" ? "ok" : a.decision === "denied" ? "err" : "warn"}`}>{a.decision}</span>{" "}
+                    <b className="mono">{a.capability}</b> — <span className="muted">{a.reason}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
         )}
       </div>
     </div>

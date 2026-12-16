@@ -1,0 +1,1 @@
+/usr/bin/python3 /opt/aion/desktop/shell-host/aion_shell.py >/opt/aion/logs/aion-shell.log 2>&1 &

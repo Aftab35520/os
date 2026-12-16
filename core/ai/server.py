@@ -13,12 +13,14 @@ from pydantic import BaseModel
 
 from core.ai.engine import AIONEngine
 from core.broker.models import CapabilityRequest, SecurityPolicyError
+from core.events.monitor import SystemEventMonitor
 from core.hardware.models import HardwareOverride
 
 app = FastAPI(title="AION OS Core", version="0.3.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 engine = AIONEngine()
+event_monitor = SystemEventMonitor(engine.broker, engine.monitor, engine.screen)
 
 
 class CommandBody(BaseModel):
@@ -128,6 +130,11 @@ def execute_rollback(rollback_id: str) -> dict[str, Any]:
     return engine.broker.execute(
         CapabilityRequest(capability="fs.rollback", params={"rollback_id": rollback_id}, caller_id="aion-ui")
     ).model_dump()
+
+
+@app.get("/api/events")
+def get_events(limit: int = 30) -> dict[str, Any]:
+    return event_monitor.get_events(limit=limit)
 
 
 @app.get("/api/audit")

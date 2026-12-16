@@ -38,10 +38,6 @@ export const api = {
     req<{ path: string; roots: string[]; items: Array<{ name: string; path: string; is_dir: boolean; size_bytes: number; modified: number; category: string }> }>(
       `/api/files?${new URLSearchParams({ ...(path ? { path } : {}), sort_by: sortBy })}`
     ),
-  fileStats: (path?: string) =>
-    req<{ path: string; total_files: number; total_bytes: number; categories: Record<string, { count: number; bytes: number }> }>(
-      `/api/files/stats?${new URLSearchParams(path ? { path } : {})}`
-    ),
   resources: () =>
     req<{
       snapshot: { cpu_percent: number; ram_used_mb: number; ram_total_mb: number; ram_percent: number; disk_used_gb: number; disk_total_gb: number; disk_percent: number; net_bytes_sent: number; net_bytes_recv: number };
@@ -53,6 +49,24 @@ export const api = {
       `/api/apps${query ? `?query=${encodeURIComponent(query)}` : ""}`
     ),
   settings: () => req<{ preferences: Record<string, unknown>; capabilities: Record<string, unknown> }>("/api/settings"),
+  updateSettingApproved: async (key: string, value: unknown) => {
+    const first = await req<CapabilityResult>("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ key, value }),
+    });
+    if (first.status === "approval_required" && first.approval_ticket) {
+      await req(`/api/approvals/${first.approval_ticket.token_id}/decide`, {
+        method: "POST",
+        body: JSON.stringify({ approved: true }),
+      });
+      return req<CapabilityResult>("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ key, value, approval_token: first.approval_ticket.token_id }),
+      });
+    }
+    return first;
+  },
   screen: () => req<{ active_app: string; active_window: string; atspi_available: boolean; visible_text_summary: string }>("/api/screen"),
-  audit: () => req<{ entries: Array<{ id: number; timestamp: string; capability: string; decision: string; reason: string }> }>("/api/audit?limit=30"),
+  audit: () => req<{ entries: Array<{ id: number; timestamp: string; capability: string; decision: string; reason: string }> }>("/api/audit?limit=40"),
+  events: () => req<{ events: Array<{ source: string; level: string; title: string; detail: string; timestamp: string }>; count: number }>("/api/events?limit=35"),
 };
