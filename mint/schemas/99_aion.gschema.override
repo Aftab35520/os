@@ -1,0 +1,48 @@
+[x.dm.slick-greeter]
+theme-name='AION-Dark'
+icon-theme-name='Mint-Y-Dark-Teal'
+background='/usr/share/backgrounds/aion/aion-wallpaper-dark.png'
+draw-user-backgrounds=false
+show-hostname=true
+
+[org.cinnamon.desktop.interface]
+gtk-theme='AION-Dark'
+icon-theme='Mint-Y-Dark-Teal'
+toolkit-accessibility=true
+menus-have-icons=true
+
+[org.gnome.desktop.interface]
+gtk-theme='AION-Dark'
+icon-theme='Mint-Y-Dark-Teal'
+toolkit-accessibility=true
+color-scheme='prefer-dark'
+
+[org.cinnamon.desktop.wm.preferences]
+theme='AION-Dark'
+button-layout=':minimize,maximize,close'
+num-workspaces=4
+
+[org.cinnamon.theme]
+name='AION-Dark'
+
+[org.cinnamon.desktop.background]
+picture-uri='file:///usr/share/backgrounds/aion/aion-wallpaper-dark.png'
+picture-options='zoom'
+primary-color='#101820'
+secondary-color='#1C2935'
+
+[org.cinnamon]
+app-menu-icon-name='aion-logo-symbolic'
+app-menu-label='AION'
+system-icon='aion-logo-symbolic'
+panels-height=['1:44']
+enabled-applets=['panel1:left:0:menu@cinnamon.org', 'panel1:left:1:separator@cinnamon.org', 'panel1:left:2:grouped-window-list@cinnamon.org', 'panel1:right:0:aion@aion-os', 'panel1:right:1:systray@cinnamon.org', 'panel1:right:2:xapp-status@cinnamon.org', 'panel1:right:3:notifications@cinnamon.org', 'panel1:right:4:network@cinnamon.org', 'panel1:right:5:sound@cinnamon.org', 'panel1:right:6:power@cinnamon.org', 'panel1:right:7:calendar@cinnamon.org']
+favorite-apps=['aion-command-center.desktop', 'nemo.desktop', 'mintinstall.desktop', 'firefox.desktop', 'org.gnome.Terminal.desktop', 'cinnamon-settings.desktop']
+
+[org.cinnamon.desktop.keybindings]
+custom-list=['custom0']
+
+[org.cinnamon.desktop.keybindings.custom-keybinding:/org/cinnamon/desktop/keybindings/custom-keybindings/custom0/]
+binding=['<Primary><Alt>a', '<Super>space']
+command='/usr/bin/python3 /opt/aion/mint/aion-center/aion_center.py'
+name='AION AI Command Center'

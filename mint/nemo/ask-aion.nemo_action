@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Ask AION AI about this file
+Comment=Inspect or summarize permitted file with AION Command Center
+Exec=/usr/bin/python3 /opt/aion/mint/aion-center/aion_center.py --ask "Inspect %F"
+Icon-Name=aion-ai-icon
+Selection=s
+Extensions=any;

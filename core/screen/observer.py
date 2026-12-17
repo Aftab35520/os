@@ -112,9 +112,38 @@ class ScreenObserver:
             return dict(self._state)
 
     @staticmethod
-    def _probe_atspi() -> bool:
-        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    def _ensure_display_env() -> bool:
+        if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            if os.path.exists("/tmp/.X11-unix/X0"):
+                os.environ["DISPLAY"] = ":0"
+                if not os.environ.get("XAUTHORITY"):
+                    home_xauth = os.path.expanduser("~/.Xauthority")
+                    if os.path.exists(home_xauth):
+                        os.environ["XAUTHORITY"] = home_xauth
+        return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+    @classmethod
+    def _probe_atspi(cls) -> bool:
+        if not cls._ensure_display_env():
             return False
+        import shutil, subprocess
+        if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            bus_sock = f"/run/user/{os.getuid()}/bus"
+            if os.path.exists(bus_sock):
+                os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus_sock}"
+            else:
+                return False
+        # Safely check org.a11y.Bus over DBus first so libatspi never triggers fatal g_error/SIGTRAP
+        if shutil.which("gdbus"):
+            try:
+                proc = subprocess.run(
+                    ["gdbus", "call", "--session", "-d", "org.a11y.Bus", "-o", "/org/a11y/bus", "-m", "org.a11y.Bus.GetAddress"],
+                    capture_output=True, text=True, timeout=1.0, check=False,
+                )
+                if proc.returncode != 0 or not proc.stdout.strip():
+                    return False
+            except Exception:
+                return False
         try:
             import gi
             gi.require_version("Atspi", "2.0")
@@ -220,7 +249,7 @@ class ScreenObserver:
             return
 
     def get_state(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+        if self._ensure_display_env():
             return self.capture_live_atspi()
         with self._lock:
             return dict(self._state)

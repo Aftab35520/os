@@ -1,4 +1,4 @@
-"""System Settings Manager probing & driving supported Linux interfaces + preferences."""
+"""System Settings Manager probing & driving supported Linux/Cinnamon interfaces + preferences."""
 
 from __future__ import annotations
 
@@ -12,21 +12,22 @@ from core.broker.broker import PermissionBroker
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "theme": "dark",
-    "accent": "#3b82f6",
+    "accent": "#0FB6A8",
     "language": "en",
     "voice_enabled": True,
     "mic_privacy_muted": False,
     "notifications_enabled": True,
-    "wallpaper": "aion-nebula",
+    "wallpaper": "aion-dark-mesh",
     "power_profile": "balanced",
     "high_contrast": False,
+    "night_light": False,
     "volume": 70,
     "brightness": 80,
 }
 
 
 class SettingsManager:
-    """Manages desktop preferences and probes/applies real Linux network/audio/display interfaces."""
+    """Manages desktop preferences and probes/applies real Linux/Cinnamon network/audio/display interfaces."""
 
     def __init__(self, broker: PermissionBroker, config_path: str | Path = "/opt/aion/data/settings.json") -> None:
         self.broker = broker
@@ -55,7 +56,9 @@ class SettingsManager:
         has_nm = shutil.which("nmcli") is not None
         has_bt = shutil.which("bluetoothctl") is not None
         has_wp = shutil.which("wpctl") is not None or shutil.which("pactl") is not None
-        has_randr = shutil.which("wlr-randr") is not None
+        has_randr = shutil.which("xrandr") is not None or shutil.which("wlr-randr") is not None
+        has_cinnamon = shutil.which("cinnamon") is not None
+        has_gsettings = shutil.which("gsettings") is not None
         backlight_dirs = list(Path("/sys/class/backlight").glob("*")) if Path("/sys/class/backlight").exists() else []
         wifi_status = "unavailable (no NetworkManager/hardware)"
         if has_nm:
@@ -66,6 +69,7 @@ class SettingsManager:
             "bluetooth": {"supported": has_bt},
             "audio": {"supported": has_wp},
             "display": {"supported": has_randr},
+            "cinnamon": {"supported": has_cinnamon, "gsettings": has_gsettings},
             "brightness": {"supported": bool(backlight_dirs), "devices": [d.name for d in backlight_dirs]},
             "timezone": Path("/etc/timezone").read_text(encoding="utf-8").strip() if Path("/etc/timezone").exists() else "UTC",
         }
@@ -80,7 +84,12 @@ class SettingsManager:
         return f"Update setting '{key}' to '{val}'", {"key": key, "value": val}
 
     @staticmethod
-    def _apply_os_setting(key: str, val: Any) -> str | None:
+    def _gsettings_set(schema: str, key: str, value: str) -> None:
+        if shutil.which("gsettings"):
+            subprocess.run(["gsettings", "set", schema, key, value], check=False, timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    @classmethod
+    def _apply_os_setting(cls, key: str, val: Any) -> str | None:
         if key == "volume":
             pct = max(0, min(100, int(val)))
             if shutil.which("wpctl"):
@@ -96,6 +105,17 @@ class SettingsManager:
                 subprocess.run(["brightnessctl", "set", f"{pct}%"], check=False, timeout=2)
                 return "applied via brightnessctl"
             return "saved preference (no physical backlight device on host)"
+        if key == "theme" and shutil.which("gsettings"):
+            theme_name = "AION-Light" if str(val) == "light" else "AION-Dark"
+            icon_name = "Mint-Y-Teal" if str(val) == "light" else "Mint-Y-Dark-Teal"
+            cls._gsettings_set("org.cinnamon.desktop.interface", "gtk-theme", theme_name)
+            cls._gsettings_set("org.cinnamon.desktop.wm.preferences", "theme", theme_name)
+            cls._gsettings_set("org.cinnamon.theme", "name", theme_name)
+            cls._gsettings_set("org.cinnamon.desktop.interface", "icon-theme", icon_name)
+            return f"applied Cinnamon theme {theme_name}"
+        if key == "night_light" and shutil.which("gsettings"):
+            cls._gsettings_set("org.cinnamon.settings-daemon.plugins.color", "night-light-enabled", "true" if val else "false")
+            return f"night-light={'on' if val else 'off'}"
         return None
 
     def set_setting(self, params: dict[str, Any]) -> dict[str, Any]:

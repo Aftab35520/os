@@ -179,3 +179,37 @@ html, body, #root { width: 100%; height: 100%; overflow: hidden; font-family: va
 .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width 250ms ease; }
 .mono { font-family: var(--font-mono); }
 .muted { color: var(--text-secondary); font-size: 12px; }
+
+/* Native Cinnamon Command Center mode (?mode=center) */
+.aion-center-shell {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 224px 1fr;
+  background: var(--bg-wallpaper);
+  color: var(--text-primary);
+}
+.aion-center-rail {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 12px;
+  border-right: 1px solid var(--border-glass);
+  background: var(--surface-elevated);
+}
+.aion-center-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.aion-center-nav .btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+.aion-center-main {
+  overflow: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+}

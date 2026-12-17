@@ -9,6 +9,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Store,
   Sun,
   Wifi,
   Volume2,
@@ -40,7 +41,12 @@ const INITIAL_WINDOWS: WindowState[] = [
 ];
 
 export const App: React.FC = () => {
+  const params = new URLSearchParams(window.location.search);
+  const isCenterMode = params.get("mode") === "center";
+  const initialTab = (params.get("tab") as AppId | null) || "ai";
+
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [centerTab, setCenterTab] = useState<AppId>(initialTab);
   const [windows, setWindows] = useState<WindowState[]>(INITIAL_WINDOWS);
   const [topZ, setTopZ] = useState(25);
   const [startOpen, setStartOpen] = useState(false);
@@ -73,7 +79,8 @@ export const App: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.key.toLowerCase() === "k") || (e.altKey && e.code === "Space")) {
         e.preventDefault();
-        openApp("ai");
+        if (isCenterMode) setCenterTab("ai");
+        else openApp("ai");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -81,7 +88,7 @@ export const App: React.FC = () => {
       clearInterval(t);
       window.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [isCenterMode]);
 
   const openApp = (id: AppId) => {
     setStartOpen(false);
@@ -101,11 +108,63 @@ export const App: React.FC = () => {
   };
 
   const iconFor = (id: AppId) => {
-    if (id === "ai") return <Sparkles size={15} color="#60a5fa" />;
+    if (id === "ai") return <Sparkles size={15} color="#0FB6A8" />;
     if (id === "files") return <FolderOpen size={15} color="#fbbf24" />;
     if (id === "monitor") return <Activity size={15} color="#34d399" />;
-    return <Settings size={15} color="#a78bfa" />;
+    return <Settings size={15} color="#0FB6A8" />;
   };
+
+  if (isCenterMode) {
+    return (
+      <div className="aion-center-shell">
+        <aside className="aion-center-rail">
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 6px 16px" }}>
+              <div style={{ width: 32, height: 32, borderRadius: 10, background: "linear-gradient(135deg,#0FB6A8,#1C2935)", display: "grid", placeItems: "center", color: "#E8F0F2", fontWeight: 800 }}>
+                A
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>AION OS</div>
+                <div className="muted" style={{ fontSize: 11 }}>Intelligence Core</div>
+              </div>
+            </div>
+            <nav className="aion-center-nav">
+              <button className={`btn ${centerTab === "ai" ? "active" : ""}`} style={{ justifyContent: "flex-start" }} onClick={() => setCenterTab("ai")}>
+                <Sparkles size={15} color="#0FB6A8" /> Command Center
+              </button>
+              <button className={`btn ${centerTab === "files" ? "active" : ""}`} style={{ justifyContent: "flex-start" }} onClick={() => setCenterTab("files")}>
+                <FolderOpen size={15} color="#fbbf24" /> Files & Storage
+              </button>
+              <button className={`btn ${centerTab === "monitor" ? "active" : ""}`} style={{ justifyContent: "flex-start" }} onClick={() => setCenterTab("monitor")}>
+                <Activity size={15} color="#34d399" /> Resource Monitor
+              </button>
+              <button className={`btn ${centerTab === "settings" ? "active" : ""}`} style={{ justifyContent: "flex-start" }} onClick={() => setCenterTab("settings")}>
+                <Settings size={15} color="#0FB6A8" /> AI & System Settings
+              </button>
+              <button className="btn" style={{ justifyContent: "flex-start", marginTop: 8 }} onClick={() => api.brokerExecute("app.launch", { app_id: "mintinstall" }).catch(() => {})}>
+                <Store size={15} color="#0FB6A8" /> Software Manager
+              </button>
+            </nav>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="card" style={{ padding: 10, fontSize: 11 }}>
+              <div className="muted" style={{ marginBottom: 4 }}>Inference Engine</div>
+              <div className="mono" style={{ color: "var(--accent)", fontWeight: 600 }}>{hwBadge}</div>
+            </div>
+            <button className="btn" style={{ justifyContent: "center" }} onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}>
+              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />} {theme === "dark" ? "Light Theme" : "Dark Theme"}
+            </button>
+          </div>
+        </aside>
+        <main className="aion-center-main">
+          {centerTab === "ai" && <CommandCenter />}
+          {centerTab === "files" && <FileManager />}
+          {centerTab === "monitor" && <ResourceMonitor />}
+          {centerTab === "settings" && <SettingsApp theme={theme} onToggleTheme={setTheme} />}
+        </main>
+      </div>
+    );
+  }
 
   const filteredApps = apps.filter((a) => !appQuery || a.name.toLowerCase().includes(appQuery.toLowerCase()));
 
@@ -136,7 +195,7 @@ export const App: React.FC = () => {
     >
       <div className="desktop-icons">
         <button className="desktop-icon" onDoubleClick={() => openApp("ai")} onClick={() => openApp("ai")}>
-          <Sparkles size={28} color="#60a5fa" /><span>AION AI</span>
+          <Sparkles size={28} color="#0FB6A8" /><span>AION AI</span>
         </button>
         <button className="desktop-icon" onDoubleClick={() => openApp("files")} onClick={() => openApp("files")}>
           <FolderOpen size={28} color="#fbbf24" /><span>Files</span>
@@ -145,7 +204,7 @@ export const App: React.FC = () => {
           <Activity size={28} color="#34d399" /><span>Monitor</span>
         </button>
         <button className="desktop-icon" onDoubleClick={() => openApp("settings")} onClick={() => openApp("settings")}>
-          <Settings size={28} color="#a78bfa" /><span>Settings</span>
+          <Settings size={28} color="#0FB6A8" /><span>Settings</span>
         </button>
       </div>
 

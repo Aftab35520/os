@@ -1,8 +1,9 @@
-"""Application discovery, launching, history, and PackageKit-backed management."""
+"""Application discovery, launching, Flatpak/APT/AppImage/Wine support, and Software Manager integration."""
 
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -15,12 +16,14 @@ from core.broker.broker import PermissionBroker
 
 
 class AppManager:
-    """Manages desktop applications via XDG .desktop entries and trusted package tools."""
+    """Manages desktop applications via XDG .desktop entries, Flatpak, AppImage, APT/PackageKit, and Wine."""
 
     DESKTOP_DIRS = [
         Path("/usr/share/applications"),
         Path("/usr/local/share/applications"),
+        Path("/var/lib/flatpak/exports/share/applications"),
         Path.home() / ".local/share/applications",
+        Path.home() / ".local/share/flatpak/exports/share/applications",
     ]
 
     def __init__(self, broker: PermissionBroker, db_path: str | Path = "/opt/aion/data/aion.db") -> None:
@@ -53,6 +56,8 @@ class AppManager:
         b.register("app.close", self.close_app)
         b.register("app.install", self.install_package, preview=self._preview_pkg)
         b.register("app.uninstall", self.uninstall_package, preview=self._preview_pkg)
+        b.register("app.compat_check", self.check_compatibility)
+        b.register("app.run_windows_exe", self.run_windows_exe, preview=self._preview_exe)
 
     def _scan_desktop_entries(self) -> list[dict[str, Any]]:
         apps: dict[str, dict[str, Any]] = {}
@@ -65,16 +70,27 @@ class AppManager:
                     continue
                 entry = self._parse_desktop(file)
                 if entry and not entry.get("nodisplay"):
+                    entry["source"] = "flatpak" if "flatpak" in str(d) else "system"
                     apps[app_id] = entry
-        builtins = [
-            {"id": "aion-files", "name": "AION Files", "comment": "AI-powered file manager", "categories": ["System", "FileManager"], "exec": "aion:files", "builtin": True},
-            {"id": "aion-monitor", "name": "Resource Monitor", "comment": "CPU, RAM, GPU, and process monitor", "categories": ["System", "Monitor"], "exec": "aion:monitor", "builtin": True},
-            {"id": "aion-settings", "name": "AION Settings", "comment": "System & AI hardware settings", "categories": ["Settings"], "exec": "aion:settings", "builtin": True},
-            {"id": "aion-ai", "name": "AION Command Center", "comment": "Natural-language OS control", "categories": ["Utility", "AI"], "exec": "aion:ai", "builtin": True},
-        ]
-        for b_app in builtins:
-            apps[b_app["id"]] = b_app
-        return sorted(apps.values(), key=lambda a: a["name"].lower())
+
+        appimage_dir = Path.home() / "Applications"
+        if appimage_dir.exists():
+            for img in sorted(appimage_dir.glob("*.AppImage")):
+                app_id = f"appimage-{img.stem}"
+                apps.setdefault(
+                    app_id,
+                    {
+                        "id": app_id,
+                        "name": img.stem,
+                        "comment": "Portable AppImage application",
+                        "categories": ["Utility"],
+                        "exec": str(img),
+                        "nodisplay": False,
+                        "builtin": False,
+                        "source": "appimage",
+                    },
+                )
+        return list(apps.values())
 
     @staticmethod
     def _parse_desktop(path: Path) -> dict[str, Any] | None:
@@ -100,13 +116,24 @@ class AppManager:
             "comment": data.get("Comment", ""),
             "categories": [c for c in data.get("Categories", "").split(";") if c],
             "exec": data.get("Exec", ""),
+            "icon": data.get("Icon", ""),
             "nodisplay": data.get("NoDisplay", "false").lower() == "true",
             "builtin": False,
         }
 
     def list_apps(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
         apps = self._scan_desktop_entries()
-        return {"apps": apps, "count": len(apps)}
+        return {
+            "apps": apps,
+            "count": len(apps),
+            "ecosystems": {
+                "apt_packagekit": shutil.which("pkcon") is not None or shutil.which("apt-get") is not None,
+                "software_manager": shutil.which("mintinstall") is not None,
+                "flatpak": shutil.which("flatpak") is not None,
+                "wine": shutil.which("wine") is not None,
+                "bottles": shutil.which("bottles") is not None or shutil.which("flatpak") is not None,
+            },
+        }
 
     def search_apps(self, params: dict[str, Any]) -> dict[str, Any]:
         q = str(params.get("query", "")).strip().lower()
@@ -124,6 +151,11 @@ class AppManager:
                 return a
         raise FileNotFoundError(f"Application '{app_id}' not found.")
 
+    @staticmethod
+    def _clean_exec_argv(exec_line: str) -> list[str]:
+        tokens = [t for t in shlex.split(exec_line) if not (len(t) == 2 and t.startswith("%"))]
+        return tokens
+
     def launch_app(self, params: dict[str, Any]) -> dict[str, Any]:
         app = self.app_details({"app_id": params.get("app_id")})
         with sqlite3.connect(self.db_path) as conn:
@@ -133,13 +165,15 @@ class AppManager:
             )
         if app.get("builtin"):
             return {"launched": app["id"], "name": app["name"], "mode": "shell_window"}
-        cmd_raw = app.get("exec", "").split()[0] if app.get("exec") else ""
-        exe = shutil.which(cmd_raw)
+        argv = self._clean_exec_argv(app.get("exec", ""))
+        cmd_raw = argv[0] if argv else ""
+        exe = cmd_raw if (cmd_raw.startswith("/") and os.access(cmd_raw, os.X_OK)) else shutil.which(cmd_raw)
         if not exe:
             raise FileNotFoundError(f"Executable '{cmd_raw}' not available in PATH.")
-        proc = subprocess.Popen([exe], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        argv[0] = exe
+        proc = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._running[app["id"]] = proc.pid
-        return {"launched": app["id"], "name": app["name"], "pid": proc.pid, "mode": "native"}
+        return {"launched": app["id"], "name": app["name"], "pid": proc.pid, "mode": app.get("source", "native")}
 
     def close_app(self, params: dict[str, Any]) -> dict[str, Any]:
         app_id = str(params.get("app_id", ""))
@@ -154,20 +188,85 @@ class AppManager:
     @staticmethod
     def _preview_pkg(params: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         pkg = str(params.get("package", ""))
-        return f"Modify package '{pkg}' via trusted PackageKit repository", {"package": pkg}
+        source = str(params.get("source", "auto"))
+        return f"Modify package '{pkg}' via trusted {source} repository", {"package": pkg, "source": source}
 
     @staticmethod
     def _run_pkcon(action: str, pkg: str) -> dict[str, Any]:
         pkcon = shutil.which("pkcon")
         if not pkcon:
             raise RuntimeError("PackageKit CLI (pkcon) is not installed on this host.")
-        proc = subprocess.run([pkcon, action, "-y", pkg], capture_output=True, text=True, timeout=120, check=False)
+        proc = subprocess.run([pkcon, action, "-y", pkg], capture_output=True, text=True, timeout=180, check=False)
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or f"pkcon {action} failed")
-        return {"package": pkg, "action": action, "output": proc.stdout.strip()}
+        return {"package": pkg, "action": action, "backend": "packagekit", "output": proc.stdout.strip()}
+
+    @staticmethod
+    def _run_flatpak(action: str, app_ref: str) -> dict[str, Any]:
+        fp = shutil.which("flatpak")
+        if not fp:
+            raise RuntimeError("Flatpak is not installed on this host.")
+        cmd = [fp, action, "-y", "flathub", app_ref] if action == "install" else [fp, action, "-y", app_ref]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or f"flatpak {action} failed")
+        return {"package": app_ref, "action": action, "backend": "flatpak", "output": proc.stdout.strip()}
 
     def install_package(self, params: dict[str, Any]) -> dict[str, Any]:
-        return self._run_pkcon("install", str(params["package"]))
+        pkg = str(params["package"]).strip()
+        source = str(params.get("source", "auto")).lower()
+        if source == "flatpak" or (source == "auto" and "." in pkg and not pkg.endswith(".deb")):
+            return self._run_flatpak("install", pkg)
+        return self._run_pkcon("install", pkg)
 
     def uninstall_package(self, params: dict[str, Any]) -> dict[str, Any]:
-        return self._run_pkcon("remove", str(params["package"]))
+        pkg = str(params["package"]).strip()
+        source = str(params.get("source", "auto")).lower()
+        if source == "flatpak" or (source == "auto" and "." in pkg):
+            return self._run_flatpak("uninstall", pkg)
+        return self._run_pkcon("remove", pkg)
+
+    @staticmethod
+    def check_compatibility(params: dict[str, Any]) -> dict[str, Any]:
+        target = str(params.get("target", "")).strip()
+        low = target.lower()
+        has_wine = shutil.which("wine") is not None
+        has_kvm = Path("/dev/kvm").exists() and shutil.which("qemu-system-x86_64") is not None
+        if low.endswith((".exe", ".msi")):
+            status = "Windows compatible through Wine" if has_wine else "Requires Windows VM"
+            recommendation = (
+                "Launch with Wine (some DRM/anti-cheat or Office/Adobe installers are unsupported)."
+                if has_wine
+                else "Install wine or run inside a licensed KVM Windows VM."
+            )
+            return {
+                "target": target,
+                "status": status,
+                "wine_available": has_wine,
+                "kvm_available": has_kvm,
+                "recommendation": recommendation,
+            }
+        if low.endswith((".deb", ".appimage", ".flatpakref")) or "/" not in target:
+            return {
+                "target": target,
+                "status": "Native Linux",
+                "wine_available": has_wine,
+                "kvm_available": has_kvm,
+                "recommendation": "Use Software Manager (APT/Flatpak) or native launcher.",
+            }
+        return {"target": target, "status": "Unsupported", "wine_available": has_wine, "kvm_available": has_kvm}
+
+    @staticmethod
+    def _preview_exe(params: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        path = str(params.get("path", ""))
+        return f"Run Windows executable '{path}' via Wine", {"path": path}
+
+    def run_windows_exe(self, params: dict[str, Any]) -> dict[str, Any]:
+        wine = shutil.which("wine")
+        if not wine:
+            raise RuntimeError("Wine is not installed on this system.")
+        target = Path(os.path.realpath(str(params.get("path", "")))).expanduser()
+        if not target.exists() or target.suffix.lower() not in {".exe", ".msi"}:
+            raise FileNotFoundError(f"Windows installer/executable not found: {target}")
+        proc = subprocess.Popen([wine, str(target)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"launched": target.name, "path": str(target), "pid": proc.pid, "mode": "wine"}

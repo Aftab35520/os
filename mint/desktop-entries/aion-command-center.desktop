@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AION AI Command Center
+Comment=Voice & Natural-Language AI OS Controller
+Exec=/usr/bin/python3 /opt/aion/mint/aion-center/aion_center.py
+Icon=aion-ai-icon
+Terminal=false
+Categories=Utility;System;

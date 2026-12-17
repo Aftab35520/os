@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AION Welcome
+Comment=AION OS Setup, Hardware AI Optimization & App Guide
+Exec=/usr/bin/python3 /opt/aion/mint/aion-center/aion_welcome.py
+Icon=aion-ai-icon
+Terminal=false
+Categories=System;
